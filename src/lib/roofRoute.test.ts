@@ -1,0 +1,179 @@
+import { describe, expect, it } from 'vitest'
+import { existsSync, readFileSync } from 'node:fs'
+import { unzipSync, strFromU8 } from 'fflate'
+import { parseXmp, readPhotoMeta, type PhotoMeta } from './photoMeta'
+import { DEFAULTS, MIN_CLEARANCE, cameraOf, centres, photoHeading, planRoof, roofKmz, roofLevel, toGround, toLonLat, toPhoto, type Px } from './roofRoute'
+
+// DJI_20261116101143_0007_V.JPG — Matrice 4T, straight down, RTK fix, 5.4 m above the test panel (values from its XMP)
+const XMP = `<x:xmpmeta><rdf:Description xmp:CreateDate="2026-11-16T10:11:43+07:00" tiff:Model="M4T" drone-dji:ImageSource="WideCamera" drone-dji:GpsStatus="RTK"
+ drone-dji:GpsLatitude="+14.079327827" drone-dji:GpsLongitude="+100.598794476" drone-dji:AbsoluteAltitude="-20.815" drone-dji:RelativeAltitude="+6.220"
+ drone-dji:GimbalRollDegree="+180.00" drone-dji:GimbalYawDegree="+1.80" drone-dji:GimbalPitchDegree="-90.00" drone-dji:FlightYawDegree="-178.30"
+ drone-dji:RtkFlag="50" drone-dji:DroneModel="M4T" drone-dji:LRFStatus="Normal" drone-dji:LRFTargetDistance="5.420" drone-dji:LRFTargetAbsAlt="-26.200"></rdf:Description></x:xmpmeta>`
+const meta = (over: Partial<PhotoMeta> = {}): PhotoMeta => ({ ...parseXmp(XMP), focal35: 24, width: 4032, height: 3024, ...over })
+const DAY = new Date('2026-11-16T11:00:00+07:00')
+// a face about 4 × 3 m around the photo centre, in the order eave left, eave right, ridge right, ridge left
+const CORNERS: Px[] = [[1000, 2400], [3000, 2400], [3000, 800], [1000, 800]]
+
+describe('the overview photo', () => {
+  it('reads the M4T record', () => {
+    const m = meta()
+    expect(m).toMatchObject({ lat: 14.079327827, lon: 100.598794476, relAlt: 6.22, absAlt: -20.815, lrfAbsAlt: -26.2, lrfOk: true, rtkFlag: 50, gimbalRoll: 180, imageSource: 'WideCamera' })
+  })
+  it('puts the roof 0.835 m above take-off and the top of the photo at −178.2°', () => {
+    expect(roofLevel(meta())!.level).toBeCloseTo(0.835, 3)
+    expect(roofLevel(meta())!.cameraAbove).toBeCloseTo(5.385, 3)
+    expect(photoHeading(meta())).toBeCloseTo(-178.2, 1)
+  })
+  it('reads the same from the real file, when it is here', async () => {
+    const path = '/mnt/user-data/uploads/DroneAi/Sd-card-Rooftop/DJI_20261116101143_0007_V.JPG'
+    if (!existsSync(path)) return
+    const m = await readPhotoMeta(new Blob([readFileSync(path)]))
+    expect(m).toMatchObject({ focal35: 24, width: 4032, height: 3024, rtkFlag: 50, lrfOk: true })
+    expect(roofLevel(m)!.level).toBeCloseTo(0.835, 3)
+    expect(photoHeading(m)).toBeCloseTo(-178.2, 1)
+  })
+  it('lays pixels on the roof level and back', () => {
+    const cam = cameraOf(meta())!
+    expect(toGround(cam, [2016, 1512])).toEqual([expect.closeTo(0, 6), expect.closeTo(0, 6)])
+    // the top of the photo faces south (−178.2°): a pixel above the centre is south of the camera
+    const top = toGround(cam, [2016, 0])!
+    expect(top[1]).toBeLessThan(-1.5)
+    expect(Math.abs(top[0])).toBeLessThan(0.1)
+    // right in the photo is west when the top faces south
+    expect(toGround(cam, [4032, 1512])![0]).toBeLessThan(-2)
+    for (const p of CORNERS) { const back = toPhoto(cam, toGround(cam, p)!); expect(back[0]).toBeCloseTo(p[0], 5); expect(back[1]).toBeCloseTo(p[1], 5) }
+    // a tilted camera too
+    const tilted = cameraOf(meta({ gimbalPitch: -80, gimbalRoll: 0, gimbalYaw: 30 }))!
+    for (const p of CORNERS) { const back = toPhoto(tilted, toGround(tilted, p)!); expect(back[0]).toBeCloseTo(p[0], 5); expect(back[1]).toBeCloseTo(p[1], 5) }
+  })
+  it('measures the ground as the frame size says (4032 px at 24 mm from 5.385 m ≈ 7.75 m wide)', () => {
+    const cam = cameraOf(meta())!
+    const w = Math.hypot(...(toGround(cam, [0, 1512])!.map((v, i) => v - toGround(cam, [4032, 1512])![i]!) as [number, number]))
+    expect(w).toBeCloseTo((5.385 * 34.61) / 24, 1)
+  })
+})
+
+describe('the plan', () => {
+  it('covers frames with 20 % overlap and a 0.3 margin', () => {
+    const c = centres(0, 10, 3)
+    expect(c[0]! - 1.5).toBeCloseTo(-0.9, 6)
+    expect(c[c.length - 1]! + 1.5).toBeCloseTo(10.9, 6)
+    for (let i = 1; i < c.length; i++) expect(c[i]! - c[i - 1]!).toBeLessThanOrEqual(3 * 0.8 + 1e-9)
+    expect(centres(0, 1, 3)).toEqual([0.5])
+  })
+  it('plans the test face with the telephoto lens from 15 m', () => {
+    const p = planRoof(meta(), CORNERS, DEFAULTS, DAY)
+    expect(p.blocks).toEqual([])
+    expect(p.warns).toEqual([])
+    expect(p.frame[0]).toBeCloseTo(3.09, 2)
+    expect(p.frame[1]).toBeCloseTo(2.32, 2)
+    expect(p.mmPerPx).toBeCloseTo(0.377, 2)
+    expect(p.height).toBeCloseTo(15.835, 3)
+    expect(p.clearance).toBe(15)
+    expect(p.travel).toBe(21)
+    expect(p.gimbalPitch).toBe(-90)
+    // the eave is drawn at the bottom of a photo whose top faces south: up the slope is south, the eave runs east → west
+    expect(Math.abs(p.heading)).toBeGreaterThan(176)
+    expect(p.shots.length).toBe(p.rows * p.cols)
+    expect(p.shots.length).toBeGreaterThanOrEqual(4)
+    // rows go from the eave up to the ridge, and turn round at each end
+    expect(p.shots[0]!.row).toBe(0)
+    expect(p.shots[p.shots.length - 1]!.row).toBe(p.rows - 1)
+    expect(p.shots[p.cols - 1]!.col).toBe(p.shots[p.cols]!.col)
+    for (let i = 1; i < p.shots.length; i++) expect(p.shots[i]!.row).toBeGreaterThanOrEqual(p.shots[i - 1]!.row)
+    expect(p.shots[p.shots.length - 1]!.target[1]).toBeLessThan(p.shots[0]!.target[1] - 1)   // the ridge is south of the eave
+    // every corner of the face is inside some frame
+    const cam = cameraOf(meta())!
+    for (const c of CORNERS) {
+      const g = toGround(cam, c)!
+      expect(p.shots.some((s) => { const xs = s.frame.map((f) => f[0]), ys = s.frame.map((f) => f[1]); return g[0] >= Math.min(...xs) && g[0] <= Math.max(...xs) && g[1] >= Math.min(...ys) && g[1] <= Math.max(...ys) })).toBe(true)
+    }
+  })
+  it('backs the aircraft down the slope when the gimbal is tilted, and keeps the view on the target', () => {
+    const p = planRoof(meta(), CORNERS, { ...DEFAULTS, tilt: 30 }, DAY)
+    const s = p.shots[0]!
+    expect(p.gimbalPitch).toBe(-60)
+    expect(p.height - p.roofLevel).toBeCloseTo(15 * Math.cos(Math.PI / 6), 6)
+    expect(Math.hypot(s.target[0] - s.at[0], s.target[1] - s.at[1])).toBeCloseTo(7.5, 6)
+    expect(s.at[1]).toBeGreaterThan(s.target[1])   // up the slope is south, so the aircraft stands to the north
+  })
+  it('never comes closer than 5 m to the highest point of the roof', () => {
+    expect(planRoof(meta(), CORNERS, { ...DEFAULTS, distance: MIN_CLEARANCE - 0.5 }, DAY).blocks).toContain('clearance')
+    expect(planRoof(meta(), CORNERS, { ...DEFAULTS, distance: 8, topAbove: 3.5 }, DAY).blocks).toContain('clearance')
+    expect(planRoof(meta(), CORNERS, { ...DEFAULTS, distance: 8, topAbove: 3 }, DAY).blocks).toEqual([])
+    expect(planRoof(meta(), CORNERS, { ...DEFAULTS, distance: 6, tilt: 45 }, DAY).blocks).toContain('clearance')
+  })
+  it('keeps the travel height 2 m above the route', () => {
+    expect(planRoof(meta(), CORNERS, { ...DEFAULTS, travel: 17 }, DAY).blocks).toContain('travel')
+    expect(planRoof(meta(), CORNERS, { ...DEFAULTS, travel: 18 }, DAY).blocks).toEqual([])
+  })
+  it('blocks without the laser or the relative altitude, and warns about the rest', () => {
+    expect(planRoof(meta({ lrfAbsAlt: null }), CORNERS, DEFAULTS, DAY).blocks).toContain('no-laser')
+    expect(planRoof(meta({ lrfOk: false }), CORNERS, DEFAULTS, DAY).blocks).toContain('no-laser')
+    expect(planRoof(meta({ relAlt: null }), CORNERS, DEFAULTS, DAY).blocks).toContain('no-rel-alt')
+    expect(planRoof(meta({ rtkFlag: null }), CORNERS, DEFAULTS, DAY).warns).toContain('no-rtk')
+    expect(planRoof(meta({ rtkFlag: 16 }), CORNERS, DEFAULTS, DAY).warns).toContain('no-rtk')
+    expect(planRoof(meta({ gimbalPitch: -84 }), CORNERS, DEFAULTS, DAY).warns).toContain('tilted')
+    expect(planRoof(meta(), CORNERS, DEFAULTS, new Date('2026-11-17T09:00:00+07:00')).warns).toContain('other-day')
+    expect(planRoof(meta(), [[0, 3024], [4032, 3024], [4032, 0], [0, 0]], { ...DEFAULTS, distance: 5 }, DAY).warns).not.toContain('many')
+    expect(planRoof(meta({ absAlt: 20 }), [[0, 3024], [4032, 3024], [4032, 0], [0, 0]], { ...DEFAULTS, distance: 5 }, DAY).warns).toContain('many')
+  })
+  it('refuses corners in the wrong order', () => {
+    const [a, b, c, d] = CORNERS as [Px, Px, Px, Px]
+    expect(planRoof(meta(), [a, b, d, c], DEFAULTS, DAY).blocks).toContain('order')
+    expect(planRoof(meta(), [b, a, d, c], DEFAULTS, DAY).blocks).toContain('order')
+    expect(planRoof(meta(), [a, b, c], DEFAULTS, DAY).blocks).toContain('corners')
+  })
+})
+
+describe('the route file', () => {
+  it('is a zip with the two WPML files, heights relative to take-off, the M4T and its zoom lens', () => {
+    const m = meta(), p = planRoof(m, CORNERS, DEFAULTS, DAY)
+    const files = unzipSync(roofKmz(p, DEFAULTS, m, 1794800000000))
+    expect(Object.keys(files).sort()).toEqual(['wpmz/template.kml', 'wpmz/waylines.wpml'])
+    const way = strFromU8(files['wpmz/waylines.wpml']!), tpl = strFromU8(files['wpmz/template.kml']!)
+    for (const x of [way, tpl]) {
+      expect(x).toContain('<wpml:flyToWaylineMode>safely</wpml:flyToWaylineMode>')
+      expect(x).toContain('<wpml:finishAction>goHome</wpml:finishAction>')
+      expect(x).toContain('<wpml:droneEnumValue>99</wpml:droneEnumValue>')
+      expect(x).toContain('<wpml:droneSubEnumValue>1</wpml:droneSubEnumValue>')
+      expect(x).toContain('<wpml:payloadEnumValue>89</wpml:payloadEnumValue>')
+      expect(x).toContain('<wpml:takeOffSecurityHeight>21</wpml:takeOffSecurityHeight>')
+      expect(x).toContain('<wpml:globalRTHHeight>21</wpml:globalRTHHeight>')
+      expect((x.match(/<Placemark>/g) ?? []).length).toBe(p.shots.length)
+      // every point: gimbal, zoom 168, hold still, photo with the zoom lens — in that order
+      const order = [...x.matchAll(/<wpml:actionActuatorFunc>(\w+)</g)].map((r) => r[1])
+      expect(order.slice(0, 4)).toEqual(['gimbalRotate', 'zoom', 'hover', 'takePhoto'])
+      expect(order.length).toBe(p.shots.length * 4)
+      expect((x.match(/<wpml:focalLength>168</g) ?? []).length).toBe(p.shots.length)
+      expect((x.match(/<wpml:payloadLensIndex>zoom</g) ?? []).length).toBe(p.shots.length)
+      expect(x).toContain('<wpml:hoverTime>1.5</wpml:hoverTime>')
+      expect(x).toContain('<wpml:gimbalPitchRotateAngle>-90</wpml:gimbalPitchRotateAngle>')
+      // tags balance
+      const open = [...x.matchAll(/<([A-Za-z:]+)[ >]/g)].length, close = [...x.matchAll(/<\/([A-Za-z:]+)>/g)].length
+      expect(open).toBe(close)
+    }
+    expect(way).toContain('<wpml:executeHeightMode>relativeToStartPoint</wpml:executeHeightMode>')
+    expect(tpl).toContain('<wpml:heightMode>relativeToStartPoint</wpml:heightMode>')
+    expect((way.match(/<wpml:executeHeight>15.84</g) ?? []).length).toBe(p.shots.length)
+    // the first point is where the plan says, within a centimetre
+    const [lon, lat] = way.match(/<coordinates>([^<]+)</)![1]!.split(',').map(Number) as [number, number]
+    const want = toLonLat(m.lat!, m.lon!, p.shots[0]!.at)
+    expect((lon - want[0]) * 108000).toBeLessThan(0.01)
+    expect((lat - want[1]) * 110600).toBeLessThan(0.01)
+    // and within the face's reach of the camera (a few metres), not somewhere else on earth
+    expect(Math.abs(lat - m.lat!) * 110600).toBeLessThan(6)
+    expect(Math.abs(lon - m.lon!) * 108000).toBeLessThan(6)
+  })
+  it('is refused for a blocked plan', () => {
+    const m = meta({ lrfAbsAlt: null })
+    expect(() => roofKmz(planRoof(m, CORNERS, DEFAULTS, DAY), DEFAULTS, m)).toThrow(/blocked/)
+    const ok = meta()
+    expect(() => roofKmz(planRoof(ok, CORNERS, { ...DEFAULTS, distance: 4 }, DAY), { ...DEFAULTS, distance: 4 }, ok)).toThrow(/clearance/)
+  })
+  it('moves a metre north by a metre', () => {
+    const [lon, lat] = toLonLat(14.0793, 100.5988, [1, 1])
+    expect((lat - 14.0793) * 110623).toBeCloseTo(1, 2)
+    expect((lon - 100.5988) * 107990).toBeCloseTo(1, 2)
+  })
+})

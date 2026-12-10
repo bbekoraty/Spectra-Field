@@ -1,0 +1,409 @@
+/*
+ * A close-up photo route over one roof face, from one overview photo taken straight down.
+ *
+ * The pilot marks the face's four corners on the overview photo: eave left, eave right, ridge right, ridge left
+ * (seen from the eave looking up). The corners are laid onto the roof level the laser range finder measured, a grid
+ * of photo positions is set out from the eave up to the ridge, and the route is written as a DJI WPML file (.kmz)
+ * for DJI Pilot 2. This app never flies the aircraft.
+ *
+ * Checked on real Matrice 4T files (Nov 2026):
+ * - A straight-down photo is often written with gimbal roll 180° and yaw ≈ 0° while its top faces south: the top of
+ *   the photo faces yaw + roll.
+ * - Heights in the file are above the ellipsoid (a photo 6 m above ground reads −20.8 m), and an RTK fix is not
+ *   repeatable from one day to the next (the base is set up again). So the route's heights are written relative to
+ *   the take-off point, and the roof level is RelativeAltitude − (AbsoluteAltitude − LRFTargetAbsAlt).
+ */
+import { zipSync, strToU8 } from 'fflate'
+import type { PhotoMeta } from './photoMeta'
+
+export type XY = [number, number]            // metres east, north of the overview camera
+export type Px = [number, number]            // pixels on the overview photo, from its top-left
+
+const rad = (d: number) => (d * Math.PI) / 180
+const deg = (r: number) => (r * 180) / Math.PI
+export const norm180 = (d: number) => ((d % 360) + 540) % 360 - 180
+const DIAG_35 = Math.hypot(36, 24)
+
+/** Which way the top of the photo faces, degrees from north (the same rule as spectra-frontend's photoHeading). */
+export function photoHeading(m: Pick<PhotoMeta, 'gimbalYaw' | 'gimbalPitch' | 'gimbalRoll' | 'flightYaw'>): number | null {
+  if (m.gimbalYaw == null) return m.flightYaw != null ? norm180(m.flightYaw) : null
+  const nadir = m.gimbalPitch != null && Math.abs(m.gimbalPitch + 90) < 10
+  if (!nadir) return norm180(m.gimbalYaw)
+  if (m.gimbalRoll != null) return norm180(m.gimbalYaw + m.gimbalRoll)
+  if (m.flightYaw != null && Math.abs(norm180(m.gimbalYaw - m.flightYaw)) > 150) return norm180(m.gimbalYaw + 180)
+  return norm180(m.gimbalYaw)
+}
+
+/** how far the camera was off straight-down, degrees */
+export const photoTilt = (m: Pick<PhotoMeta, 'gimbalPitch'>) => (m.gimbalPitch == null ? null : Math.abs(m.gimbalPitch + 90))
+
+/** Roof level (where the laser hit) above the take-off point, and the camera's height above that level. */
+export function roofLevel(m: Pick<PhotoMeta, 'relAlt' | 'absAlt' | 'lrfAbsAlt'>): { level: number; cameraAbove: number } | null {
+  if (m.relAlt == null || m.absAlt == null || m.lrfAbsAlt == null) return null
+  const cameraAbove = m.absAlt - m.lrfAbsAlt
+  return { level: m.relAlt - cameraAbove, cameraAbove }
+}
+
+// ---- the overview camera: photo pixels ↔ metres on the roof level --------------------------------------------------
+export interface Camera { width: number; height: number; f: number; heading: number; tilt: number; above: number }
+
+export function cameraOf(m: PhotoMeta): Camera | null {
+  const heading = photoHeading(m), level = roofLevel(m)
+  if (heading == null || !level || !m.width || !m.height || !m.focal35 || m.gimbalPitch == null) return null
+  if (level.cameraAbove <= 0.5) return null
+  return { width: m.width, height: m.height, f: (m.focal35 * Math.hypot(m.width, m.height)) / DIAG_35, heading, tilt: m.gimbalPitch + 90, above: level.cameraAbove }
+}
+function axes(c: Camera) {
+  const h = rad(c.heading), t = rad(c.tilt)
+  const head: XY = [Math.sin(h), Math.cos(h)], right: XY = [Math.cos(h), -Math.sin(h)]
+  return {
+    right: [right[0], right[1], 0] as const,
+    fwd: [head[0] * Math.sin(t), head[1] * Math.sin(t), -Math.cos(t)] as const,
+    up: [head[0] * Math.cos(t), head[1] * Math.cos(t), Math.sin(t)] as const,
+  }
+}
+/** a pixel of the overview photo → the spot on the roof level under it; null when the pixel looks above that level */
+export function toGround(c: Camera, p: Px): XY | null {
+  const { right, fwd, up } = axes(c)
+  const dx = (p[0] - c.width / 2) / c.f, dy = (p[1] - c.height / 2) / c.f
+  const r = [0, 1, 2].map((i) => fwd[i]! + right[i]! * dx - up[i]! * dy)
+  if (r[2]! > -0.05) return null
+  const s = -c.above / r[2]!
+  return [r[0]! * s, r[1]! * s]
+}
+/** a spot on the roof level → its pixel on the overview photo */
+export function toPhoto(c: Camera, g: XY): Px {
+  const { right, fwd, up } = axes(c)
+  const P = [g[0], g[1], -c.above]
+  const dot = (a: readonly number[]) => a[0]! * P[0]! + a[1]! * P[1]! + a[2]! * P[2]!
+  const z = dot(fwd)
+  return [c.width / 2 + (c.f * dot(right)) / z, c.height / 2 - (c.f * dot(up)) / z]
+}
+
+// ---- the plan -------------------------------------------------------------------------------------------------------
+export interface Lens { key: 'tele' | 'mid'; focal35: number; px: [number, number] }
+/** Matrice 4T: telephoto 168 mm (8192 × 6144) and medium telephoto 70 mm (8064 × 6048), no digital zoom */
+export const LENSES: Lens[] = [{ key: 'tele', focal35: 168, px: [8192, 6144] }, { key: 'mid', focal35: 70, px: [8064, 6048] }]
+
+export interface Settings {
+  lens: Lens['key']
+  /** metres from the camera to the roof level along the view */
+  distance: number
+  /** gimbal tilt up the slope from straight down, degrees (0 = straight down) */
+  tilt: number
+  /** how far the roof's highest point is above the spot the laser hit, metres */
+  topAbove: number
+  /** take-off security height and return height above the take-off point; null = route height + TRAVEL_DEFAULT */
+  travel: number | null
+}
+export const DEFAULTS: Settings = { lens: 'tele', distance: 15, tilt: 0, topAbove: 0, travel: null }
+export const OVERLAP = 0.2, MARGIN = 0.3, HOVER_S = 1.5
+/** fixed limits: nobody can switch these off */
+export const MIN_CLEARANCE = 5, MIN_TRAVEL_ABOVE = 2, TRAVEL_DEFAULT = 5, MAX_POINTS = 150, MAX_TILT_WARN = 5
+export const SPEED = 1.5, TRANSIT_SPEED = 3
+
+export interface Shot {
+  /** where the camera stands, metres from the overview camera, and its height above the take-off point */
+  at: XY; height: number
+  /** the centre of the photo on the roof level and the frame's corners */
+  target: XY; frame: [XY, XY, XY, XY]
+  row: number; col: number
+}
+export type Block = 'no-laser' | 'no-rel-alt' | 'no-position' | 'no-camera' | 'corners' | 'order' | 'clearance' | 'travel' | 'empty'
+export type Warn = 'no-rtk' | 'tilted' | 'other-day' | 'many' | 'not-wide'
+export interface Plan {
+  shots: Shot[]
+  heading: number            // aircraft heading: up the slope
+  gimbalPitch: number
+  height: number             // every shot's height above the take-off point
+  roofLevel: number
+  clearance: number          // camera above the roof's highest point
+  travel: number
+  frame: [number, number]    // metres along the eave × up the slope
+  mmPerPx: number
+  rows: number; cols: number
+  lengthM: number; seconds: number
+  face: [XY, XY, XY, XY]
+  blocks: Block[]; warns: Warn[]
+}
+
+const sub = (a: XY, b: XY): XY => [a[0] - b[0], a[1] - b[1]]
+const add = (a: XY, b: XY, k = 1): XY => [a[0] + b[0] * k, a[1] + b[1] * k]
+const dot = (a: XY, b: XY) => a[0] * b[0] + a[1] * b[1]
+const cross = (a: XY, b: XY) => a[0] * b[1] - a[1] * b[0]
+
+/** centres of frames of `size` covering min..max with the overlap and the margin */
+export function centres(min: number, max: number, size: number): number[] {
+  const L = max - min + 2 * MARGIN * size
+  const n = Math.max(1, Math.ceil((L - size) / (size * (1 - OVERLAP)) - 1e-9) + 1)
+  if (n === 1) return [(min + max) / 2]
+  const step = (L - size) / (n - 1), first = min - MARGIN * size + size / 2
+  return Array.from({ length: n }, (_, i) => first + i * step)
+}
+function inQuad(q: XY[], p: XY) { let s = 0; for (let i = 0; i < 4; i++) { const c = cross(sub(q[(i + 1) % 4]!, q[i]!), sub(p, q[i]!)); if (c === 0) continue; if (s === 0) s = Math.sign(c); else if (Math.sign(c) !== s) return false } return true }
+function segs(a: XY, b: XY, c: XY, d: XY) { const o = (p: XY, q: XY, r: XY) => Math.sign(cross(sub(q, p), sub(r, p))); return o(a, b, c) !== o(a, b, d) && o(c, d, a) !== o(c, d, b) }
+function touches(q: XY[], r: XY[]) {
+  if (q.some((p) => inQuad(r, p)) || r.some((p) => inQuad(q, p))) return true
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (segs(q[i]!, q[(i + 1) % 4]!, r[j]!, r[(j + 1) % 4]!)) return true
+  return false
+}
+
+export const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+
+/**
+ * The plan for one roof face. `corners` are pixels on the overview photo in the order eave left, eave right,
+ * ridge right, ridge left. `now` is the day the route is made (the photo must be from the same flight day).
+ */
+export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = new Date()): Plan {
+  const blocks: Block[] = [], warns: Warn[] = []
+  const level = roofLevel(m)
+  if (m.lrfAbsAlt == null || !m.lrfOk) blocks.push('no-laser')
+  if (m.relAlt == null) blocks.push('no-rel-alt')
+  if (m.lat == null || m.lon == null) blocks.push('no-position')
+  const cam = cameraOf(m)
+  if (!cam && !blocks.length) blocks.push('no-camera')
+  if (m.rtkFlag !== 50) warns.push('no-rtk')
+  const tilt0 = photoTilt(m)
+  if (tilt0 != null && tilt0 > MAX_TILT_WARN) warns.push('tilted')
+  if (m.imageSource && m.imageSource !== 'WideCamera') warns.push('not-wide')
+  const taken = m.takenAt ? new Date(m.takenAt) : null
+  if (!taken || Number.isNaN(taken.getTime()) || !sameDay(taken, now)) warns.push('other-day')
+
+  const lens = LENSES.find((l) => l.key === s.lens)!
+  const t = rad(s.tilt)
+  const aspect = lens.px[1] / lens.px[0], wEq = DIAG_35 / Math.hypot(1, aspect)
+  const fw = (s.distance * wEq) / lens.focal35, fh = (s.distance * wEq * aspect) / lens.focal35 / Math.cos(t)
+  const above = s.distance * Math.cos(t)
+  const height = (level?.level ?? 0) + above
+  const clearance = above - s.topAbove
+  if (clearance < MIN_CLEARANCE - 1e-9) blocks.push('clearance')
+  const travel = s.travel ?? Math.ceil(height + TRAVEL_DEFAULT)
+  if (travel < height + MIN_TRAVEL_ABOVE - 1e-9) blocks.push('travel')
+
+  const empty = (): Plan => ({ shots: [], heading: 0, gimbalPitch: -90 + s.tilt, height, roofLevel: level?.level ?? 0, clearance, travel, frame: [fw, fh], mmPerPx: (fw / lens.px[0]) * 1000,
+    rows: 0, cols: 0, lengthM: 0, seconds: 0, face: [[0, 0], [0, 0], [0, 0], [0, 0]], blocks, warns })
+  if (!cam || corners.length !== 4) { if (cam && corners.length !== 4) blocks.push('corners'); return empty() }
+  const g = corners.map((p) => toGround(cam, p))
+  if (g.some((p) => !p)) { blocks.push('corners'); return empty() }
+  const [el, er, rr, rl] = g as [XY, XY, XY, XY]
+  const eave = sub(er, el), len = Math.hypot(eave[0], eave[1])
+  if (len < 0.3) { blocks.push('corners'); return empty() }
+  const u: XY = [eave[0] / len, eave[1] / len]
+  let v: XY = [-u[1], u[0]]
+  const up = add(sub(rl, el), sub(rr, er))
+  if (dot(v, up) < 0) v = [-v[0], -v[1]]
+  // Seen from the eave looking up the slope, "right" is to the right: with the corners in the asked order the eave
+  // runs left → right. Marked the other way round (ridge first, or mirrored) the aircraft would face down the slope.
+  if (cross(u, v) <= 0) { blocks.push('order'); return empty() }
+  // both ridge corners must lie up the slope, the ridge must run the same way as the eave, and the face must not fold
+  const turn = [el, er, rr, rl].map((p, i, q) => Math.sign(cross(sub(q[(i + 1) % 4]!, p), sub(q[(i + 2) % 4]!, q[(i + 1) % 4]!))))
+  if (dot(sub(rl, el), v) <= 0.2 || dot(sub(rr, er), v) <= 0.2 || dot(sub(rr, rl), u) <= 0 || !turn.every((x) => x === turn[0] && x !== 0)) { blocks.push('order'); return empty() }
+
+  const uv = (p: XY): XY => [dot(sub(p, el), u), dot(sub(p, el), v)]
+  const q = [el, er, rr, rl].map(uv)
+  const us = centres(Math.min(...q.map((p) => p[0])), Math.max(...q.map((p) => p[0])), fw)
+  const vs = centres(Math.min(...q.map((p) => p[1])), Math.max(...q.map((p) => p[1])), fh)
+  const world = (a: number, b: number): XY => add(add(el, u, a), v, b)
+  const shots: Shot[] = []
+  vs.forEach((b, row) => {
+    const line = us.map((a, col) => ({ a, col })).filter(({ a }) => touches(q, [[a - fw / 2, b - fh / 2], [a + fw / 2, b - fh / 2], [a + fw / 2, b + fh / 2], [a - fw / 2, b + fh / 2]]))
+    if (shots.length && line.length) {   // start each row at the end nearest to where the last one stopped
+      const last = shots[shots.length - 1]!.target
+      const d = (a: number) => Math.hypot(...sub(world(a, b), last))
+      if (d(line[line.length - 1]!.a) < d(line[0]!.a)) line.reverse()
+    }
+    for (const { a, col } of line) {
+      const target = world(a, b)
+      shots.push({ target, at: add(target, v, -s.distance * Math.sin(t)), height, row, col,
+        frame: [world(a - fw / 2, b + fh / 2), world(a + fw / 2, b + fh / 2), world(a + fw / 2, b - fh / 2), world(a - fw / 2, b - fh / 2)] })
+    }
+  })
+  if (!shots.length) blocks.push('empty')
+  if (shots.length > MAX_POINTS) warns.push('many')
+  const lengthM = shots.slice(1).reduce((sum, x, i) => sum + Math.hypot(...sub(x.at, shots[i]!.at)), 0)
+  return {
+    shots, heading: norm180(deg(Math.atan2(v[0], v[1]))), gimbalPitch: -90 + s.tilt, height, roofLevel: level!.level, clearance, travel,
+    frame: [fw, fh], mmPerPx: (fw / lens.px[0]) * 1000, rows: vs.length, cols: us.length,
+    lengthM, seconds: Math.round(lengthM / SPEED + shots.length * (HOVER_S + 5)), face: [el, er, rr, rl], blocks, warns,
+  }
+}
+
+// ---- where on earth -------------------------------------------------------------------------------------------------
+/** metres east / north of a WGS84 position → [lon, lat] (good to millimetres over a roof) */
+export function toLonLat(lat0: number, lon0: number, p: XY): [number, number] {
+  const a = 6378137, e2 = 0.00669437999014, sin = Math.sin(rad(lat0)), w = Math.sqrt(1 - e2 * sin * sin)
+  const north = (a * (1 - e2)) / (w * w * w), east = (a / w) * Math.cos(rad(lat0))
+  return [lon0 + deg(p[0] / east), lat0 + deg(p[1] / north)]
+}
+
+// ---- DJI WPML -------------------------------------------------------------------------------------------------------
+/*
+ * Element names and values follow DJI's WPML reference (Cloud API documentation: template.kml, waylines.wpml, common
+ * elements). Matrice 4T: droneEnumValue 99 / sub 1, payloadEnumValue 89 (Cloud API product list).
+ * NOT yet confirmed by importing into DJI Pilot 2 and flying: see docs/roof-route.md.
+ */
+export const DRONE = { enum: 99, sub: 1, payload: 89 }
+const n = (x: number, d = 2) => x.toFixed(d).replace(/\.?0+$/, '') || '0'
+const esc = (s: string) => s.replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]!)
+
+function mission(p: Plan) {
+  return `    <wpml:missionConfig>
+      <wpml:flyToWaylineMode>safely</wpml:flyToWaylineMode>
+      <wpml:finishAction>goHome</wpml:finishAction>
+      <wpml:exitOnRCLost>executeLostAction</wpml:exitOnRCLost>
+      <wpml:executeRCLostAction>goBack</wpml:executeRCLostAction>
+      <wpml:takeOffSecurityHeight>${n(p.travel)}</wpml:takeOffSecurityHeight>
+      <wpml:globalTransitionalSpeed>${n(TRANSIT_SPEED)}</wpml:globalTransitionalSpeed>
+      <wpml:globalRTHHeight>${n(p.travel)}</wpml:globalRTHHeight>
+      <wpml:droneInfo>
+        <wpml:droneEnumValue>${DRONE.enum}</wpml:droneEnumValue>
+        <wpml:droneSubEnumValue>${DRONE.sub}</wpml:droneSubEnumValue>
+      </wpml:droneInfo>
+      <wpml:payloadInfo>
+        <wpml:payloadEnumValue>${DRONE.payload}</wpml:payloadEnumValue>
+        <wpml:payloadSubEnumValue>0</wpml:payloadSubEnumValue>
+        <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
+      </wpml:payloadInfo>
+    </wpml:missionConfig>`
+}
+const heading = (p: Plan) => `<wpml:waypointHeadingMode>smoothTransition</wpml:waypointHeadingMode>
+          <wpml:waypointHeadingAngle>${n(p.heading, 1)}</wpml:waypointHeadingAngle>
+          <wpml:waypointPoiPoint>0.000000,0.000000,0.000000</wpml:waypointPoiPoint>
+          <wpml:waypointHeadingAngleEnable>1</wpml:waypointHeadingAngleEnable>
+          <wpml:waypointHeadingPathMode>followBadArc</wpml:waypointHeadingPathMode>`
+/** at every point, in this order: turn the gimbal, zoom, hold still, take the photo with the zoom lens */
+function actions(p: Plan, lens: Lens, i: number) {
+  const act = (id: number, func: string, body: string) => `          <wpml:action>
+            <wpml:actionId>${id}</wpml:actionId>
+            <wpml:actionActuatorFunc>${func}</wpml:actionActuatorFunc>
+            <wpml:actionActuatorFuncParam>
+${body.split('\n').map((l) => `              ${l}`).join('\n')}
+            </wpml:actionActuatorFuncParam>
+          </wpml:action>`
+  return `        <wpml:actionGroup>
+          <wpml:actionGroupId>${i}</wpml:actionGroupId>
+          <wpml:actionGroupStartIndex>${i}</wpml:actionGroupStartIndex>
+          <wpml:actionGroupEndIndex>${i}</wpml:actionGroupEndIndex>
+          <wpml:actionGroupMode>sequence</wpml:actionGroupMode>
+          <wpml:actionTrigger>
+            <wpml:actionTriggerType>reachPoint</wpml:actionTriggerType>
+          </wpml:actionTrigger>
+${act(0, 'gimbalRotate', `<wpml:gimbalHeadingYawBase>north</wpml:gimbalHeadingYawBase>
+<wpml:gimbalRotateMode>absoluteAngle</wpml:gimbalRotateMode>
+<wpml:gimbalPitchRotateEnable>1</wpml:gimbalPitchRotateEnable>
+<wpml:gimbalPitchRotateAngle>${n(p.gimbalPitch, 1)}</wpml:gimbalPitchRotateAngle>
+<wpml:gimbalRollRotateEnable>0</wpml:gimbalRollRotateEnable>
+<wpml:gimbalRollRotateAngle>0</wpml:gimbalRollRotateAngle>
+<wpml:gimbalYawRotateEnable>0</wpml:gimbalYawRotateEnable>
+<wpml:gimbalYawRotateAngle>0</wpml:gimbalYawRotateAngle>
+<wpml:gimbalRotateTimeEnable>0</wpml:gimbalRotateTimeEnable>
+<wpml:gimbalRotateTime>0</wpml:gimbalRotateTime>
+<wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>`)}
+${act(1, 'zoom', `<wpml:focalLength>${lens.focal35}</wpml:focalLength>
+<wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>`)}
+${act(2, 'hover', `<wpml:hoverTime>${n(HOVER_S, 1)}</wpml:hoverTime>`)}
+${act(3, 'takePhoto', `<wpml:fileSuffix>R${String(p.shots[i]!.row + 1).padStart(2, '0')}P${String(i + 1).padStart(3, '0')}</wpml:fileSuffix>
+<wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
+<wpml:payloadLensIndex>zoom</wpml:payloadLensIndex>
+<wpml:useGlobalPayloadLensIndex>0</wpml:useGlobalPayloadLensIndex>`)}
+        </wpml:actionGroup>`
+}
+const HEAD = `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2" xmlns:wpml="http://www.dji.com/wpmz/1.0.6">
+  <Document>`
+
+export function waylinesWpml(p: Plan, lens: Lens, lat: number, lon: number): string {
+  const marks = p.shots.map((s, i) => {
+    const [x, y] = toLonLat(lat, lon, s.at)
+    return `      <Placemark>
+        <Point>
+          <coordinates>${x.toFixed(9)},${y.toFixed(9)}</coordinates>
+        </Point>
+        <wpml:index>${i}</wpml:index>
+        <wpml:executeHeight>${n(s.height)}</wpml:executeHeight>
+        <wpml:waypointSpeed>${n(SPEED)}</wpml:waypointSpeed>
+        <wpml:waypointHeadingParam>
+          ${heading(p)}
+        </wpml:waypointHeadingParam>
+        <wpml:waypointTurnParam>
+          <wpml:waypointTurnMode>toPointAndStopWithDiscontinuityCurvature</wpml:waypointTurnMode>
+          <wpml:waypointTurnDampingDist>0</wpml:waypointTurnDampingDist>
+        </wpml:waypointTurnParam>
+        <wpml:useStraightLine>1</wpml:useStraightLine>
+${actions(p, lens, i)}
+      </Placemark>`
+  }).join('\n')
+  return `${HEAD}
+${mission(p)}
+    <Folder>
+      <wpml:templateId>0</wpml:templateId>
+      <wpml:executeHeightMode>relativeToStartPoint</wpml:executeHeightMode>
+      <wpml:waylineId>0</wpml:waylineId>
+      <wpml:distance>${n(p.lengthM, 1)}</wpml:distance>
+      <wpml:duration>${p.seconds}</wpml:duration>
+      <wpml:autoFlightSpeed>${n(SPEED)}</wpml:autoFlightSpeed>
+${marks}
+    </Folder>
+  </Document>
+</kml>
+`
+}
+
+export function templateKml(p: Plan, lens: Lens, lat: number, lon: number, created: number): string {
+  const marks = p.shots.map((s, i) => {
+    const [x, y] = toLonLat(lat, lon, s.at)
+    return `      <Placemark>
+        <Point>
+          <coordinates>${x.toFixed(9)},${y.toFixed(9)}</coordinates>
+        </Point>
+        <wpml:index>${i}</wpml:index>
+        <wpml:ellipsoidHeight>${n(s.height)}</wpml:ellipsoidHeight>
+        <wpml:height>${n(s.height)}</wpml:height>
+        <wpml:useGlobalHeight>1</wpml:useGlobalHeight>
+        <wpml:useGlobalSpeed>1</wpml:useGlobalSpeed>
+        <wpml:useGlobalHeadingParam>1</wpml:useGlobalHeadingParam>
+        <wpml:useGlobalTurnParam>1</wpml:useGlobalTurnParam>
+        <wpml:useStraightLine>1</wpml:useStraightLine>
+        <wpml:gimbalPitchAngle>${n(p.gimbalPitch, 1)}</wpml:gimbalPitchAngle>
+${actions(p, lens, i)}
+      </Placemark>`
+  }).join('\n')
+  return `${HEAD}
+    <wpml:author>SPECTRA Field</wpml:author>
+    <wpml:createTime>${created}</wpml:createTime>
+    <wpml:updateTime>${created}</wpml:updateTime>
+${mission(p)}
+    <Folder>
+      <wpml:templateType>waypoint</wpml:templateType>
+      <wpml:templateId>0</wpml:templateId>
+      <wpml:waylineCoordinateSysParam>
+        <wpml:coordinateMode>WGS84</wpml:coordinateMode>
+        <wpml:heightMode>relativeToStartPoint</wpml:heightMode>
+      </wpml:waylineCoordinateSysParam>
+      <wpml:autoFlightSpeed>${n(SPEED)}</wpml:autoFlightSpeed>
+      <wpml:globalHeight>${n(p.height)}</wpml:globalHeight>
+      <wpml:caliFlightEnable>0</wpml:caliFlightEnable>
+      <wpml:gimbalPitchMode>usePointSetting</wpml:gimbalPitchMode>
+      <wpml:globalWaypointHeadingParam>
+          ${heading(p)}
+      </wpml:globalWaypointHeadingParam>
+      <wpml:globalWaypointTurnMode>toPointAndStopWithDiscontinuityCurvature</wpml:globalWaypointTurnMode>
+      <wpml:globalUseStraightLine>1</wpml:globalUseStraightLine>
+${marks}
+      <wpml:payloadParam>
+        <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
+        <wpml:imageFormat>zoom</wpml:imageFormat>
+      </wpml:payloadParam>
+    </Folder>
+  </Document>
+</kml>
+`
+}
+
+/** The .kmz: a zip (stored, not compressed) with wpmz/template.kml and wpmz/waylines.wpml. Refuses a blocked plan. */
+export function roofKmz(p: Plan, s: Settings, m: PhotoMeta, created = Date.now()): Uint8Array {
+  if (p.blocks.length || !p.shots.length || m.lat == null || m.lon == null) throw new Error(`blocked: ${p.blocks.join(', ') || 'empty'}`)
+  const lens = LENSES.find((l) => l.key === s.lens)!
+  return zipSync({ 'wpmz/template.kml': strToU8(templateKml(p, lens, m.lat, m.lon, created)), 'wpmz/waylines.wpml': strToU8(waylinesWpml(p, lens, m.lat, m.lon)) }, { level: 0 })
+}
+export { esc as xmlEscape }

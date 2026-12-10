@@ -307,7 +307,7 @@ textarea.input { min-height: 110px; resize: none; }
   .sheet h2 { font-size: 20px; }
   .photos img, .photos .ph, .addPhoto { width: 68px; height: 68px; border-radius: 14px; }
 
-  .toolGrid { gap: 8px; }
+  .toolGrid { gap: 8px; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .tool { min-height: 74px; border-radius: 18px; padding: 8px 4px; font-size: 12px; }
   .tool .iconTile { width: 34px; height: 34px; }
   .signCard { border-radius: 20px; }
@@ -417,3 +417,15 @@ html.typing .input:focus { position: fixed; z-index: 94; left: 12px; top: calc(v
 html.typing textarea.input:focus { height: clamp(44px, calc(var(--vvh, 50vh) - var(--top) - 44px), 130px); }
 html.typing { overflow: hidden; }
 .viewerTop .rbtn { color: var(--text); }
+
+/* ---- roof close-up route ---- */
+.photoStage { background: #1d1f1e; touch-action: none; }
+.photoStage::before { display: none; }
+.photoStage svg { touch-action: none; cursor: crosshair; }
+.pill.ink { background: var(--ink); color: #fff; }
+.stepper .rbtn { width: 40px; height: 40px; }
+.stepper .pill { min-width: 68px; justify-content: center; text-align: center; }
+.helpCard ol { margin: 0; padding-left: 20px; display: grid; gap: 8px; font-size: 13.5px; color: var(--text-2); }
+.ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.card > * { min-width: 0; }
+.card > .row > .grow { min-width: 0; }

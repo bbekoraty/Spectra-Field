@@ -1,4 +1,4 @@
-import { FileText, Plane, Route as RouteIcon, Ruler, Scan, Sun } from 'lucide-react'
+import { FileText, Grid3x3, Plane, Route as RouteIcon, Ruler, Scan, Sun } from 'lucide-react'
 import { lazy, Suspense, type ReactNode } from 'react'
 import { useT, type Key } from '../lib/i18n'
 import { go, type Tool } from '../lib/route'
@@ -8,6 +8,7 @@ import { SunTool } from './tools/SunTool'
 import { FrameTool } from './tools/FrameTool'
 import { DocsTool } from './tools/DocsTool'
 import { RoutesTool } from './tools/RoutesTool'
+import { RoofRouteTool } from './tools/RoofRouteTool'
 
 const MeasureTool = lazy(() => import('./tools/MeasureTool').then((m) => ({ default: m.MeasureTool })))
 
@@ -19,6 +20,7 @@ const TOOLS: Array<{ id: Tool; label: Key; icon: ReactNode }> = [
   { id: 'flight', label: 'toolFlight', icon: <Plane size={20} /> },
   { id: 'routes', label: 'toolRoutes', icon: <RouteIcon size={20} /> },
   { id: 'docs', label: 'toolDocs', icon: <FileText size={20} /> },
+  { id: 'roof', label: 'toolRoof', icon: <Grid3x3 size={20} /> },
 ]
 
 export function ToolGrid() {
@@ -47,6 +49,7 @@ export function ToolScreen({ tool }: { tool: Tool }) {
         {tool === 'flight' && <FlightTab />}
         {tool === 'routes' && <RoutesTool />}
         {tool === 'docs' && <DocsTool />}
+        {tool === 'roof' && <RoofRouteTool />}
       </main>
     </div>
   )

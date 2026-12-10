@@ -2,8 +2,8 @@ import { useSyncExternalStore } from 'react'
 
 /** #/ · #/p/<project> · #/a/<asset>/<tab> · #/t/<tool> · #/login — the remote's back button walks back through these. */
 export type Tab = 'brief' | 'flight' | 'checklist' | 'notes' | 'map'
-export type Tool = 'sun' | 'measure' | 'frame' | 'flight' | 'routes' | 'docs'
-const TOOLS: Tool[] = ['sun', 'measure', 'frame', 'flight', 'routes', 'docs']
+export type Tool = 'sun' | 'measure' | 'frame' | 'flight' | 'routes' | 'docs' | 'roof'
+const TOOLS: Tool[] = ['sun', 'measure', 'frame', 'flight', 'routes', 'docs', 'roof']
 export type Route = { name: 'projects' } | { name: 'assets'; projectId: string } | { name: 'asset'; assetId: string; tab: Tab } | { name: 'tool'; tool: Tool } | { name: 'login' }
 const TABS: Tab[] = ['brief', 'flight', 'checklist', 'notes', 'map']
 
