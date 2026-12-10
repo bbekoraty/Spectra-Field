@@ -1,6 +1,6 @@
 /** Reads from SPECTRA (RLS decides what this person sees) and sending the outbox. */
 import { db, must } from './supabase'
-import { dequeue, markError, outboxNow, photoBlob, deviceName, type OutItem } from './store'
+import { dequeue, markError, outboxNow, photoBlob, deviceName, type MarkKind, type OutItem } from './store'
 
 type Row = Record<string, unknown>
 const s = (v: unknown) => (v == null || v === '' ? null : String(v))
@@ -18,7 +18,8 @@ export interface Site { id: string; name: string; address: string | null; lon: n
 export interface Finding { id: string; code: string | null; title: string | null; type: string | null; severity: string; status: string; lastSeenAt: string | null }
 export interface Note { id: string; body: string; lat: number | null; lon: number | null; photos: string[]; takenAt: string; byMe: boolean }
 export interface ChecklistRow { id: string; kind: 'preflight' | 'postflight'; done: number; total: number; completedAt: string }
-export interface Brief { asset: Asset; site: Site | null; findings: Finding[]; notes: Note[]; checklists: ChecklistRow[]; canWrite: boolean }
+export interface Mark { id: string; kind: MarkKind; label: string; lat: number; lon: number; byMe: boolean }
+export interface Brief { asset: Asset; site: Site | null; findings: Finding[]; notes: Note[]; checklists: ChecklistRow[]; marks?: Mark[]; canWrite: boolean }
 
 export async function listProjects(): Promise<Project[]> {
   const rows = must(await db().from('projects').select('id, code, name, status').neq('status', 'archived').order('code')) as Row[]
@@ -44,12 +45,13 @@ const SEV_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low:
 export async function loadBrief(assetId: string): Promise<Brief> {
   const a = must(await db().from('v_buildings').select(ASSET_COLS).eq('id', assetId).single()) as Row
   const asset = toAsset(a)
-  const [site, findings, notes, checks, access] = await Promise.all([
+  const [site, findings, notes, checks, access, marks] = await Promise.all([
     asset.siteId ? db().from('v_sites').select('id, name, address, lon, lat').eq('id', asset.siteId).maybeSingle() : Promise.resolve({ data: null, error: null }),
     db().from('v_defects').select('id, code, title, defect_type, current_severity, status, last_seen_at').eq('building_id', assetId).in('status', OPEN).limit(200),
     db().from('field_notes').select('id, body, lat, lon, photos, taken_at, created_by').eq('building_id', assetId).order('taken_at', { ascending: false }).limit(50),
     db().from('field_checklists').select('id, kind, items, completed_at').eq('building_id', assetId).order('completed_at', { ascending: false }).limit(10),
     db().rpc('my_project_access', { p_project: asset.projectId }),
+    db().from('field_marks').select('id, kind, label, lat, lon, created_by').eq('building_id', assetId).limit(300),
   ])
   const me = (await db().auth.getSession()).data.session?.user.id
   const sr = must(site) as Row | null
@@ -66,6 +68,8 @@ export async function loadBrief(assetId: string): Promise<Brief> {
       const items = (r.items as Array<{ done?: boolean }>) ?? []
       return { id: String(r.id), kind: r.kind as ChecklistRow['kind'], done: items.filter((i) => i.done).length, total: items.length, completedAt: String(r.completed_at) }
     }),
+    // a server without the table yet simply has no marks
+    marks: marks.error ? [] : ((marks.data as Row[]) ?? []).map((r) => ({ id: String(r.id), kind: r.kind as MarkKind, label: String(r.label ?? ''), lat: Number(r.lat), lon: Number(r.lon), byMe: r.created_by === me })),
     canWrite: access.error ? false : ['write', 'manage'].includes(String(access.data)),
   }
 }
@@ -105,6 +109,13 @@ async function sendOne(item: OutItem) {
     if (error) throw new Error(error.message)
     return
   }
+  if (item.kind === 'mark') {
+    const { error } = await db().from('field_marks').upsert({
+      id: item.id, project_id: item.projectId, building_id: item.buildingId, kind: item.type, label: item.label, lat: item.lat, lon: item.lon, device: deviceName(),
+    }, { onConflict: 'id', ignoreDuplicates: true })
+    if (error) throw new Error(error.message)
+    return
+  }
   const paths: string[] = []
   for (const p of item.photos) {
     const path = `${item.projectId}/${item.id}/${p.name}`
@@ -118,5 +129,11 @@ async function sendOne(item: OutItem) {
     id: item.id, project_id: item.projectId, building_id: item.buildingId, body: item.body, lat: item.lat, lon: item.lon,
     accuracy_m: item.accuracyM, photos: paths, taken_at: item.takenAt, device: deviceName(),
   }, { onConflict: 'id', ignoreDuplicates: true })
+  if (error) throw new Error(error.message)
+}
+
+/** takes one of the person's own marks off the map (needs signal) */
+export async function removeMark(id: string): Promise<void> {
+  const { error } = await db().from('field_marks').delete().eq('id', id)
   if (error) throw new Error(error.message)
 }

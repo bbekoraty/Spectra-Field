@@ -38,7 +38,9 @@ export interface OutChecklist {
   kind: 'checklist'; id: string; projectId: string; buildingId: string | null; type: 'preflight' | 'postflight'
   items: ChecklistItem[]; notes: string; completedAt: string; error?: string
 }
-export type OutItem = OutNote | OutChecklist
+export type MarkKind = 'takeoff' | 'hazard' | 'nofly' | 'access' | 'other'
+export interface OutMark { kind: 'mark'; id: string; projectId: string; buildingId: string | null; type: MarkKind; label: string; lat: number; lon: number; error?: string }
+export type OutItem = OutNote | OutChecklist | OutMark
 
 const OUT = 'outbox'
 let outbox: OutItem[] = readJson<OutItem[]>(OUT)?.data ?? []

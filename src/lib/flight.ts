@@ -81,11 +81,17 @@ export const MISSIONS: Mission[] = [
   },
 ]
 
-/** GSD (cm/pixel) per metre of altitude for the visible camera, with where the number comes from. */
-export interface Camera { key: string; name: string; ratio: number; source: Txt }
+/**
+ * GSD (cm/pixel) per metre of altitude or distance, and the photo's size in pixels, with where the numbers come from.
+ * The Matrice 4T wide camera is listed at 12 MP (4032 × 3024), the size its mapping photos were measured at.
+ */
+export interface Camera { key: string; name: string; ratio: number; px: [number, number]; source: Txt }
 export const CAMERAS: Camera[] = [
-  { key: 'm4td', name: 'Matrice 4TD / 4T (wide)', ratio: 1.9 / 55.94,
+  { key: 'm4td', name: 'Matrice 4TD / 4T (wide)', ratio: 1.9 / 55.94, px: [4032, 3024],
     source: ['จากรายงานโมเดลจริง (FlightHub 2, 9 ธ.ค. 2026): 55.9 m → 1.9 cm', 'From a real model report (FlightHub 2, 9 Dec 2026): 55.9 m → 1.9 cm'] },
-  { key: 'm3e', name: 'Mavic 3E', ratio: 1 / 36.5, source: ['DJI: GSD = H/36.5', 'DJI: GSD = H/36.5'] },
-  { key: 'p1', name: 'Zenmuse P1 (35 mm)', ratio: 1 / 80, source: ['DJI: GSD = H/80', 'DJI: GSD = H/80'] },
+  { key: 'm3e', name: 'Mavic 3E', ratio: 1 / 36.5, px: [5280, 3956], source: ['DJI: GSD = H/36.5', 'DJI: GSD = H/36.5'] },
+  { key: 'p1', name: 'Zenmuse P1 (35 mm)', ratio: 1 / 80, px: [8192, 5460], source: ['DJI: GSD = H/80', 'DJI: GSD = H/80'] },
+  // 640 × 512 over a 45° diagonal field of view: 0.101 cm per pixel for each metre
+  { key: 'm4t-ir', name: 'Matrice 4T (thermal)', ratio: (200 * Math.tan((22.5 * Math.PI) / 180)) / Math.hypot(640, 512), px: [640, 512],
+    source: ['สเปก DJI: 640 × 512, มุมมองทแยง 45°', 'DJI specs: 640 × 512, 45° diagonal field of view'] },
 ]

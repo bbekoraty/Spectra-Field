@@ -284,7 +284,6 @@ textarea.input { min-height: 110px; resize: none; }
   .big h1 { font-size: 28px; }
   .big p { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .nextCard { border-radius: 22px; }
-  .nextCard .stage { height: max(96px, calc(var(--vh) - var(--top) - var(--bottom) - var(--head-h) - 262px)); }
   .nextFoot { padding: 4px 14px 12px; }
   .nextFoot .n { font-size: 18px; }
   .stat { padding: 9px 14px; border-radius: 18px; }
@@ -308,6 +307,16 @@ textarea.input { min-height: 110px; resize: none; }
   .sheet h2 { font-size: 20px; }
   .photos img, .photos .ph, .addPhoto { width: 68px; height: 68px; border-radius: 14px; }
 
+  .toolGrid { gap: 8px; }
+  .tool { min-height: 74px; border-radius: 18px; padding: 8px 4px; font-size: 12px; }
+  .tool .iconTile { width: 34px; height: 34px; }
+  .signCard { border-radius: 20px; }
+  .nextCard .stage { height: 110px; }
+  .routeCard { border-radius: 20px; }
+  .routeCard .stage { height: 120px; }
+  .map.tall { height: calc(var(--vh) - var(--top) - var(--bottom) - var(--head-h) - 24px); }
+  .mapPanel { width: 230px; }
+  .itemMain { min-height: 56px; padding: 8px 8px 8px 14px; }
   .login { max-width: 760px; flex-direction: row; align-items: center; gap: 28px; padding-top: calc(var(--top) + 12px); padding-bottom: calc(var(--bottom) + 12px); }
   .loginSide, .loginForm { display: flex; flex-direction: column; gap: 12px; flex: 1; min-width: 0; }
   .login h1 { font-size: 36px; margin-top: 8px; }
@@ -351,3 +360,60 @@ textarea.input { min-height: 110px; resize: none; }
   .bigNum.xl b { font-size: 84px; letter-spacing: -.04em; }
   .sheet { width: 460px; right: 24px; top: auto; bottom: 24px; max-height: calc(var(--vh) - 48px); }
 }
+
+/* ---- tools (open without signing in) ---- */
+.toolGrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.tool { display: grid; justify-items: center; align-content: center; gap: 6px; min-height: 84px; padding: 10px 6px; border: 0; border-radius: 20px; background: var(--s1); box-shadow: var(--sh1); font-size: 12.5px; font-weight: 500; text-align: center; line-height: 1.25; cursor: pointer; }
+.tool:active { background: var(--s3); }
+.tool .iconTile { width: 38px; height: 38px; }
+.signCard { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 72px; padding: 12px 16px; border: 0; border-radius: 24px; background: var(--s1); box-shadow: var(--sh2); text-align: left; cursor: pointer; }
+.signCard .t { font-weight: 500; }
+.signCard .d { font-size: 12.5px; color: var(--text-3); }
+.stat span svg { vertical-align: -2px; }
+.stat b.mono { font-family: var(--mono); font-size: 24px; font-weight: 400; }
+.dial svg { padding: 6px; }
+.btn.danger { background: var(--danger-soft); color: var(--danger); box-shadow: none; }
+.banner.ok { background: #e3f1e9; color: var(--ok); word-break: break-word; }
+label.btn { cursor: pointer; }
+
+.item.split { padding: 0 6px 0 0; gap: 0; }
+.itemMain { display: flex; align-items: center; gap: 14px; flex: 1; min-width: 0; min-height: 64px; padding: 12px 8px 12px 16px; border: 0; background: transparent; text-align: left; cursor: pointer; }
+.itemMain:active { background: var(--s3); }
+.routeCard { display: block; width: 100%; padding: 0; border: 0; border-radius: 24px; overflow: hidden; background: var(--stage); box-shadow: var(--sh2); text-align: left; cursor: pointer; }
+.routeCard .stage { height: 150px; border-radius: 0; box-shadow: none; background: none; }
+.routeFoot { padding: 4px 16px 14px; }
+.routeFoot .t { font-size: 17px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.routeFoot .d { font-size: 12.5px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.viewer { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; background: #2a2c2b; animation: fadeIn .2s ease; }
+.viewerTop { display: flex; align-items: center; gap: 12px; padding: calc(var(--top) + 8px) 12px 8px 18px; color: #fff; }
+.viewerTop .t { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.viewerPages { flex: 1; overflow: auto; display: grid; gap: 10px; align-content: start; justify-items: center; padding: 0 10px calc(var(--bottom) + 16px); -webkit-overflow-scrolling: touch; }
+.viewerPages img { display: block; width: min(100%, 900px); height: auto; background: #fff; border-radius: 4px; }
+.viewerPages.zoom { justify-items: start; }
+.viewerPages.zoom img { width: 220%; max-width: none; }
+
+/* map: panel, hint, site marks */
+.map.tall { height: calc(var(--vh) - var(--top) - var(--bottom) - 110px); }
+.mapPanel { position: absolute; left: 10px; top: 10px; z-index: 2; width: min(250px, calc(100% - 70px)); display: grid; gap: 8px; padding: 10px; border-radius: 20px; background: rgb(248 248 247 / .94); box-shadow: var(--sh2); }
+.mapPanel .seg button { min-height: 40px; font-size: 14px; }
+.mapPanel .bigNum b { font-size: 34px; }
+.mapPanel .kv { padding-top: 6px; }
+.mapAdd { position: absolute; left: 10px; bottom: 44px; z-index: 2; box-shadow: var(--sh2); }
+.mapHint { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 3; display: flex; align-items: center; gap: 10px; padding: 4px 4px 4px 16px; border-radius: 999px; background: var(--ink); color: #fff; font-size: 13.5px; white-space: nowrap; box-shadow: var(--sh2); }
+.mapHint .rbtn { width: 36px; height: 36px; color: var(--text); }
+.pin { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--c); color: #fff; font: 600 14px/1 var(--font); border: 2px solid #fff; box-shadow: 0 2px 6px rgb(20 22 21 / .35); cursor: pointer; }
+.pin.waiting { background: #fff; color: var(--c); border-color: var(--c); border-style: dashed; }
+.pin.mini { width: 20px; height: 20px; font-size: 12px; border-width: 1.5px; box-shadow: none; }
+.pinPop { display: grid; gap: 6px; font: 14px var(--font); color: var(--text); min-width: 120px; }
+.maplibregl-popup-content { border-radius: 14px; padding: 10px 12px; }
+
+/* ---- typing on a short landscape screen: the field goes to the top, alone (lib/typing.ts) ---- */
+.typingLabel { position: fixed; z-index: 96; left: 14px; right: 110px; top: calc(var(--top) + 8px); font-size: 12.5px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.typingDone { position: fixed; z-index: 96; right: 12px; top: calc(var(--top) + 30px); }
+.typingBlock { position: fixed; z-index: 95; left: 0; right: 0; bottom: 0; }
+html.typing .input:focus { position: fixed; z-index: 94; left: 12px; top: calc(var(--top) + 30px); width: calc(100vw - 130px); min-height: 44px; height: 44px; margin: 0;
+  border-color: var(--ink); box-shadow: 0 0 0 200vmax rgb(238 239 238 / .97); }
+html.typing textarea.input:focus { height: clamp(44px, calc(var(--vvh, 50vh) - var(--top) - 44px), 130px); }
+html.typing { overflow: hidden; }
+.viewerTop .rbtn { color: var(--text); }

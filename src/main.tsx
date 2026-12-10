@@ -9,6 +9,9 @@ import '@fontsource/ibm-plex-mono/500.css'
 import './styles.css'
 import { App } from './App'
 import { sendOutbox } from './lib/data'
+import { initTyping } from './lib/typing'
+
+initTyping()
 
 createRoot(document.getElementById('root')!).render(<StrictMode><App /></StrictMode>)
 

@@ -47,7 +47,7 @@ export function AssetScreen({ assetId, tab }: { assetId: string; tab: Tab }) {
         {brief && tab === 'flight' && <FlightTab suggested={jobFor(brief)} />}
         {brief && tab === 'checklist' && <ChecklistTab brief={brief} onSaved={reload} />}
         {brief && tab === 'notes' && <NotesTab brief={brief} onSaved={reload} />}
-        {brief && tab === 'map' && <Suspense fallback={<div className="map" />}><MapTab brief={brief} /></Suspense>}
+        {brief && tab === 'map' && <Suspense fallback={<div className="map" />}><MapTab brief={brief} onSaved={reload} /></Suspense>}
       </main>
       <nav className="nav">
         <i className="mark" />

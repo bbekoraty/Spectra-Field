@@ -1,10 +1,11 @@
-import { ArrowUpRight, ChevronRight, FolderKanban, LogOut } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, FolderKanban, LogIn, LogOut } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { listProjects, type Brief, type Project } from '../lib/data'
 import { cached, readJson, useOutbox } from '../lib/store'
 import { useLang, useT } from '../lib/i18n'
 import { go } from '../lib/route'
-import { signOut } from '../lib/auth'
+import { signOut, type AuthState } from '../lib/auth'
+import { ToolGrid } from './Tools'
 import { Eyebrow, OfflineNote, Top, Words } from './Top'
 import { Outline } from './Outline'
 
@@ -16,7 +17,8 @@ function savedCount(): number {
   try { return Object.keys(localStorage).filter((k) => k.startsWith('field:offline:')).length } catch { return 0 }
 }
 
-export function Projects({ email }: { email: string | null }) {
+export function Projects({ email, auth }: { email: string | null; auth: AuthState }) {
+  const signedIn = auth === 'signed_in'
   const t = useT()
   const lang = useLang()
   const outbox = useOutbox()
@@ -25,10 +27,13 @@ export function Projects({ email }: { email: string | null }) {
   const [error, setError] = useState<string | null>(null)
   const [last] = useState(lastAsset)
   const [saved] = useState(savedCount)
-  useEffect(() => { cached('projects', listProjects).then((r) => { setRows(r.data); setAt(r.offline ? r.at : null) }, (e: Error) => setError(e.message)) }, [])
+  useEffect(() => {
+    if (!signedIn) { setRows(null); setError(null); return }
+    cached('projects', listProjects).then((r) => { setRows(r.data); setAt(r.offline ? r.at : null) }, (e: Error) => setError(e.message))
+  }, [signedIn])
   return (
     <div className="screen">
-      <Top lead={<Eyebrow>SPECTRA Field</Eyebrow>} right={<button className="rbtn" aria-label={t('signOut')} title={t('signOut')} onClick={() => void signOut()}><LogOut size={18} /></button>} />
+      <Top lead={<Eyebrow>SPECTRA Field</Eyebrow>} right={signedIn ? <button className="rbtn" aria-label={t('signOut')} title={t('signOut')} onClick={() => void signOut()}><LogOut size={18} /></button> : undefined} />
       <main className="main">
         <OfflineNote at={at} />
         {error && <div className="banner err">{error}</div>}
@@ -36,9 +41,20 @@ export function Projects({ email }: { email: string | null }) {
           <div className="pane stick">
             <div className="big">
               <h1><Words parts={lang === 'th' ? ['พร้อม', 'ออก', { em: 'หน้างาน' }] : ['Ready', 'for the', { em: 'field' }]} /></h1>
-              <p>{email ? `${email} · ` : ''}{t('projectsSub')}</p>
+              <p>{signedIn ? `${email ? `${email} · ` : ''}${t('projectsSub')}` : t('appSub')}</p>
             </div>
-            {last && (
+            <ToolGrid />
+          </div>
+          <div className="pane">
+            {auth === 'loading' && <div className="sk" style={{ height: 140 }} />}
+            {!signedIn && auth !== 'loading' && (
+              <button className="signCard" onClick={() => go({ name: 'login' })}>
+                <span className="iconTile"><LogIn size={19} /></span>
+                <span className="grow"><div className="t">{t('signIn')}</div><div className="d">{t('signInCard')}</div></span>
+                <ChevronRight size={18} color="var(--text-3)" />
+              </button>
+            )}
+            {signedIn && last && (
               <button className="nextCard" style={{ border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => go({ name: 'asset', assetId: last.asset.id, tab: 'brief' })}>
                 <div className="stage"><Outline geom={last.asset.footprint ?? last.asset.location ?? null} /></div>
                 <div className="nextFoot">
@@ -50,13 +66,11 @@ export function Projects({ email }: { email: string | null }) {
                 </div>
               </button>
             )}
-            <div className="stats two">
+            {signedIn && <div className="stats two">
               <div className="stat"><b>{saved}</b><span>{lang === 'th' ? 'asset ที่เก็บไว้ออฟไลน์' : 'Assets saved offline'}</span></div>
               <div className="stat"><b>{outbox.length}</b><span>{lang === 'th' ? 'รายการรอส่ง' : 'Waiting to send'}</span></div>
-            </div>
-          </div>
-          <div className="pane">
-            {!rows && !error && <div className="sk" style={{ height: 140 }} />}
+            </div>}
+            {signedIn && !rows && !error && <div className="sk" style={{ height: 140 }} />}
             {rows && !rows.length && <div className="empty"><FolderKanban size={30} />{t('noProjects')}</div>}
             {rows && rows.length > 0 && (
               <div className="group">

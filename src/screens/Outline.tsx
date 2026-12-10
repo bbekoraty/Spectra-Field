@@ -1,7 +1,7 @@
 export interface Callout { at: [number, number]; a: string; b?: string }
 
 /** The asset's outline drawn to scale (works offline, no map needed), with hairline callouts for positions worth pointing at. */
-export function Outline({ geom, callouts = [] }: { geom: GeoJSON.Geometry | null; callouts?: Callout[] }) {
+export function Outline({ geom, callouts = [], sun }: { geom: GeoJSON.Geometry | null; callouts?: Callout[]; sun?: { azimuth: number; elevation: number } | null }) {
   const W = 400, H = 240, PADX = 70, PADY = 54
   const rings: number[][][] = []
   const collect = (g: GeoJSON.Geometry) => {
@@ -50,5 +50,20 @@ export function Outline({ geom, callouts = [] }: { geom: GeoJSON.Geometry | null
       </g>
     </>
   }
-  return <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" aria-hidden="true">{body}</svg>
+  // north is up on the drawing, so the sun can be shown where it stands, with the way shadows fall
+  let rose = null
+  if (sun && sun.elevation > 0) {
+    const cx = W - 40, cy = 44, r = 20, a = (sun.azimuth * Math.PI) / 180
+    const len = Math.min(r - 3, 6 + 7 / Math.max(Math.tan((sun.elevation * Math.PI) / 180), 0.4))
+    rose = (
+      <g>
+        <circle cx={cx} cy={cy} r={r} fill="rgba(255,255,255,.7)" stroke="#171918" strokeOpacity={0.18} />
+        <text x={cx} y={cy - r - 5} textAnchor="middle" fontSize={9} fontWeight={600} fill="#171918">N</text>
+        <path d={`M${cx} ${cy}L${cx - len * Math.sin(a)} ${cy + len * Math.cos(a)}`} stroke="#171918" strokeOpacity={0.3} strokeWidth={4} strokeLinecap="round" />
+        <circle cx={cx} cy={cy} r={2.2} fill="#171918" />
+        <circle cx={cx + r * Math.sin(a)} cy={cy - r * Math.cos(a)} r={5} fill="#f2884b" stroke="#fff" strokeWidth={1.5} />
+      </g>
+    )
+  }
+  return <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" aria-hidden="true">{body}{rose}</svg>
 }

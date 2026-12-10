@@ -7,19 +7,23 @@ import { readJson, writeJson } from '../lib/store'
 import { go } from '../lib/route'
 import { SEV_COLOR } from './Top'
 import { Outline } from './Outline'
+import { sunAt } from '../lib/sun'
 
 export function BriefTab({ brief }: { brief: Brief }) {
   const t = useT()
   const { asset: a, site } = brief
   const point = a.location?.coordinates ?? (site?.lon != null && site?.lat != null ? [site.lon, site.lat] as [number, number] : null)
   const phone = a.contact?.match(/\+?\d[\d\s-]{6,}\d/)?.[0]?.replace(/[\s-]/g, '')
+  const fb = bboxOf(a.footprint)
+  const sunPoint = fb ? [(fb[0] + fb[2]) / 2, (fb[1] + fb[3]) / 2] : point
+  const sun = sunPoint ? sunAt(new Date(), sunPoint[1]!, sunPoint[0]!) : null
   const callouts = brief.notes.filter((n) => n.lat != null && n.lon != null)
     .map((n) => ({ at: [n.lon!, n.lat!] as [number, number], a: n.body.length > 17 ? `${n.body.slice(0, 16)}…` : n.body || t('notes'), b: `${n.lat!.toFixed(5)}, ${n.lon!.toFixed(5)}` }))
   return (
     <div className="cols">
       <div className="pane stick">
         <section className="stage hero">
-          <Outline geom={a.footprint ?? a.location ?? null} callouts={callouts} />
+          <Outline geom={a.footprint ?? a.location ?? null} callouts={callouts} sun={sun} />
           <div className="heroTop">
             {a.highPriority > 0 && <span className="pill ink">{a.highPriority} {t('highPriority')}</span>}
             {callouts.length > 0 && <span className="pill glass">{callouts.length} {t('notesHere')}</span>}

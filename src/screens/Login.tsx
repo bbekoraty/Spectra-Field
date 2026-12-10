@@ -1,4 +1,6 @@
+import { ArrowLeft } from 'lucide-react'
 import { useState, type FormEvent } from 'react'
+import { go } from '../lib/route'
 import { configured } from '../lib/env'
 import { signIn, signOut, verifyMfa } from '../lib/auth'
 import { useT, setLang, useLang } from '../lib/i18n'
@@ -22,7 +24,7 @@ export function Login({ mfa, onDone }: { mfa: boolean; onDone(): void }) {
   return (
     <form className="login" onSubmit={(e) => void submit(e)}>
       <div className="loginSide">
-      <div className="row"><Eyebrow>SPECTRA</Eyebrow><span className="grow" /><button type="button" className="rbtn" onClick={() => setLang(lang === 'th' ? 'en' : 'th')}>{lang === 'th' ? 'EN' : 'TH'}</button></div>
+      <div className="row"><button type="button" className="rbtn" aria-label={t('back')} onClick={() => go({ name: 'projects' })}><ArrowLeft size={20} /></button><Eyebrow>SPECTRA</Eyebrow><span className="grow" /><button type="button" className="rbtn" onClick={() => setLang(lang === 'th' ? 'en' : 'th')}>{lang === 'th' ? 'EN' : 'TH'}</button></div>
       <h1><Words parts={['SPECTRA', { em: 'Field' }]} /></h1>
       <p className="lead">{t('appSub')}</p>
       </div>
@@ -36,9 +38,9 @@ export function Login({ mfa, onDone }: { mfa: boolean; onDone(): void }) {
         <button type="button" className="btn ghost block" onClick={() => void signOut()}>{t('signOut')}</button>
       </> : <>
         <label className="field"><span>{t('email')}</span>
-          <input className="input" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
+          <input className="input" type="email" inputMode="email" enterKeyHint="next" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         <label className="field"><span>{t('password')}</span>
-          <input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
+          <input className="input" type="password" enterKeyHint="go" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
         {captcha.element}
         {captcha.failed && <div className="err">{t('captchaFailed')}</div>}
         <button className="btn primary block" disabled={busy || !configured || !email || !password || !captcha.ready}>{busy ? t('signingIn') : t('signIn')}</button>
