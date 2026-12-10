@@ -59,6 +59,7 @@ export function NotesTab({ brief, onSaved }: { brief: Brief; onSaved(): void }) 
 
   const waiting = outbox.filter((o): o is OutNote => o.kind === 'note' && o.buildingId === brief.asset.id)
   return <>
+    <div className="list2">
     {waiting.map((n) => (
       <section key={n.id} className="note">
         <div className="noteMeta"><span className="pill warn">{t('pending')}</span><span className="grow mono">{fmtDate(n.takenAt)}</span>{n.photos.length > 0 && <span className="pill"><Camera size={12} /> {n.photos.length}</span>}</div>
@@ -66,8 +67,9 @@ export function NotesTab({ brief, onSaved }: { brief: Brief; onSaved(): void }) 
         {n.error && <div className="err">{n.error}</div>}
       </section>
     ))}
-    {!brief.notes.length && !waiting.length && <div className="empty"><NotebookPen size={28} />{t('noNotes')}</div>}
     <ServerNotes notes={brief.notes} online={online} />
+    </div>
+    {!brief.notes.length && !waiting.length && <div className="empty"><NotebookPen size={28} />{t('noNotes')}</div>}
     {brief.canWrite ? <button className="btn primary fab" onClick={() => setOpen(true)}><Plus size={18} /> {t('newNote')}</button> : <div className="banner">{t('readOnly')}</div>}
 
     {open && <>

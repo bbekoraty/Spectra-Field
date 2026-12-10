@@ -28,17 +28,16 @@ export function Projects({ email }: { email: string | null }) {
   useEffect(() => { cached('projects', listProjects).then((r) => { setRows(r.data); setAt(r.offline ? r.at : null) }, (e: Error) => setError(e.message)) }, [])
   return (
     <div className="screen">
-      <Top right={<button className="rbtn" aria-label={t('signOut')} title={t('signOut')} onClick={() => void signOut()}><LogOut size={18} /></button>} />
+      <Top lead={<Eyebrow>SPECTRA Field</Eyebrow>} right={<button className="rbtn" aria-label={t('signOut')} title={t('signOut')} onClick={() => void signOut()}><LogOut size={18} /></button>} />
       <main className="main">
-        <div><Eyebrow>SPECTRA Field</Eyebrow></div>
-        <div className="big">
-          <h1><Words parts={lang === 'th' ? ['พร้อม', 'ออก', { em: 'หน้างาน' }] : ['Ready', 'for the', { em: 'field' }]} /></h1>
-          <p>{email ? `${email} · ` : ''}{t('projectsSub')}</p>
-        </div>
         <OfflineNote at={at} />
         {error && <div className="banner err">{error}</div>}
         <div className="list2">
-          <div className="pane">
+          <div className="pane stick">
+            <div className="big">
+              <h1><Words parts={lang === 'th' ? ['พร้อม', 'ออก', { em: 'หน้างาน' }] : ['Ready', 'for the', { em: 'field' }]} /></h1>
+              <p>{email ? `${email} · ` : ''}{t('projectsSub')}</p>
+            </div>
             {last && (
               <button className="nextCard" style={{ border: 0, padding: 0, textAlign: 'left', cursor: 'pointer' }} onClick={() => go({ name: 'asset', assetId: last.asset.id, tab: 'brief' })}>
                 <div className="stage"><Outline geom={last.asset.footprint ?? last.asset.location ?? null} /></div>

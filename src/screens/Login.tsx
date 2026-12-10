@@ -21,9 +21,12 @@ export function Login({ mfa, onDone }: { mfa: boolean; onDone(): void }) {
   }
   return (
     <form className="login" onSubmit={(e) => void submit(e)}>
+      <div className="loginSide">
       <div className="row"><Eyebrow>SPECTRA</Eyebrow><span className="grow" /><button type="button" className="rbtn" onClick={() => setLang(lang === 'th' ? 'en' : 'th')}>{lang === 'th' ? 'EN' : 'TH'}</button></div>
       <h1><Words parts={['SPECTRA', { em: 'Field' }]} /></h1>
       <p className="lead">{t('appSub')}</p>
+      </div>
+      <div className="loginForm">
       {!configured && <div className="banner err">{t('notConfigured')}</div>}
       {mfa ? <>
         <h2 style={{ margin: 0, fontWeight: 500 }}>{t('mfaTitle')}</h2>
@@ -41,6 +44,7 @@ export function Login({ mfa, onDone }: { mfa: boolean; onDone(): void }) {
         <button className="btn primary block" disabled={busy || !configured || !email || !password || !captcha.ready}>{busy ? t('signingIn') : t('signIn')}</button>
       </>}
       {error && <div className="err">{error}</div>}
+      </div>
     </form>
   )
 }

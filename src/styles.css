@@ -18,6 +18,8 @@
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body, #root { height: 100%; margin: 0; }
+:root { --vh: 100vh; }
+@supports (height: 100dvh) { :root { --vh: 100dvh; } }
 html { overscroll-behavior: none; }
 body { font-family: var(--font); background: var(--bg); color: var(--text); font-size: 15px; -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 input, textarea { user-select: text; -webkit-user-select: text; }
@@ -200,15 +202,15 @@ textarea.input { min-height: 110px; resize: none; }
 .posRow svg { color: var(--accent); flex: none; }
 .fab { position: fixed; z-index: 35; right: 18px; bottom: calc(var(--bottom) + var(--nav-h) + 14px); box-shadow: var(--sh2); }
 .scrim { position: fixed; inset: 0; z-index: 60; background: rgb(238 239 238 / .78); animation: fadeIn .2s ease; }
-.sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 61; max-height: 94vh; overflow-y: auto; background: var(--s1); border-radius: 30px 30px 0 0; padding: 10px 18px calc(var(--bottom) + 20px);
+.sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 61; max-height: calc(var(--vh) * .94); overflow-y: auto; background: var(--s1); border-radius: 30px 30px 0 0; padding: 10px 18px calc(var(--bottom) + 20px);
   display: grid; gap: 14px; animation: up .3s var(--ease); box-shadow: 0 -24px 60px -20px rgb(20 22 21 / .3), 0 1px 0 rgb(255 255 255 / .9) inset; }
 .grabber { width: 40px; height: 4px; border-radius: 4px; background: #c9ccca; justify-self: center; }
 .sheet h2 { font-size: 24px; font-weight: 300; letter-spacing: -.01em; }
 
 /* map */
-.map { position: relative; height: calc(100vh - var(--top) - var(--bottom) - var(--nav-h) - 150px); min-height: 340px; border-radius: 28px; overflow: hidden; background: var(--stage); box-shadow: var(--sh2); }
+.map { position: relative; height: calc(var(--vh) - var(--top) - var(--bottom) - var(--nav-h) - 120px); min-height: 300px; border-radius: 28px; overflow: hidden; background: var(--stage); box-shadow: var(--sh2); }
 .mapFab { position: absolute; right: 14px; bottom: 14px; z-index: 2; }
-.legend { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-2); }
+.legend { position: absolute; left: 10px; top: 10px; z-index: 2; max-width: calc(100% - 70px); display: flex; gap: 4px 12px; flex-wrap: wrap; padding: 7px 12px; border-radius: 14px; background: rgb(248 248 247 / .92); box-shadow: var(--sh1); font-size: 12px; color: var(--text-2); pointer-events: none; }
 .legend i { display: inline-block; width: 11px; height: 11px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 
 /* misc */
@@ -234,33 +236,118 @@ textarea.input { min-height: 110px; resize: none; }
 .top .sub { margin-bottom: 2px; }
 .top { align-items: center; }
 
-/* remote / landscape: a rail on the left, two panes */
-@media (min-width: 900px) and (orientation: landscape) {
-  :root { --rail-w: 116px; --nav-h: 0px; }
-  .main { padding-left: 32px; padding-right: 32px; max-width: 1280px; margin: 0 auto; }
-  .hasNav .top, .hasNav .main { margin-left: var(--rail-w); width: calc(100% - var(--rail-w)); max-width: none; }
-  .hasNav .top { padding-left: 16px; padding-right: 32px; }
-  .hasNav .main { padding-left: 16px; padding-right: 32px; padding-bottom: 28px; }
-  .top h1 { font-size: 40px; letter-spacing: -.03em; }
-  .nav { left: 16px; right: auto; top: calc(var(--top) + 16px); bottom: calc(var(--bottom) + 16px); width: 84px; height: auto; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 14px 0; }
-  .nav .mark { display: block; width: 26px; height: 4px; border-radius: 4px; background: var(--spectral); margin: 6px 0 12px; }
-  .nav button { width: 76px; min-height: 60px; }
-  .nav .ico { width: 52px; height: 34px; }
-  .cols { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 18px; align-items: start; }
-  .cols.rev { grid-template-columns: minmax(0, 360px) minmax(0, 1fr); }
-  .cols > .pane { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); align-content: start; }
-  .cols > .stick { position: sticky; top: 16px; }
-  .hero { height: calc(100vh - 150px); min-height: 420px; }
-  .params.grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; background: none; box-shadow: none; overflow: visible; border-radius: 0; }
-  .params.grid .param { border: 0; border-radius: 22px; background: var(--s1); box-shadow: var(--sh1); padding: 12px; align-items: center; }
-  .params.grid .illus { width: 120px; height: 80px; border-radius: 16px; }
-  .params.grid .paramValue { font-size: 18px; }
-  .checks.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; background: none; box-shadow: none; overflow: visible; border-radius: 0; }
-  .checks.grid .check { border: 0; min-height: 64px; border-radius: 22px; background: var(--s1); box-shadow: var(--sh1); }
-  .bigNum.xl b { font-size: 96px; letter-spacing: -.04em; }
+/* shown only in one of the two layouts (the remote's rail layout / the phone's stacked one) */
+@media (orientation: portrait), (max-width: 599.98px) { .onlyRemote { display: none; } }
+.loginSide, .loginForm { display: contents; }
+
+/*
+ * Remote (landscape). A DJI RC shows the app at about 768 × 450 CSS px (RC Plus) or 640 × 340 (RC Pro): wide but
+ * very short. So: a slim rail on the left instead of the bottom bar, one slim header row that stays in place, and
+ * two panes side by side, with the drawing / map sized to the height that is left.
+ */
+@media (orientation: landscape) and (min-width: 600px) {
+  :root { --rail-w: 78px; --nav-h: 0px; --head-h: 56px; }
+  .onlyStack { display: none; }
+  .app::before, .app::after { width: 200px; height: 200px; }
+
+  .top { position: sticky; top: 0; z-index: 30; height: calc(var(--top) + var(--head-h)); padding: var(--top) 16px 0; align-items: center;
+    background: rgb(238 239 238 / .88); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); }
+  .top .titles { display: flex; align-items: baseline; gap: 12px; }
+  .top h1 { font-size: 24px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .top .sub { order: 2; margin: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1 auto; min-width: 0; }
+  .main { padding: 4px 16px calc(var(--bottom) + 16px); gap: 12px; }
+  .main.withNav { padding-bottom: calc(var(--bottom) + 16px); }
+  .hasNav .top, .hasNav .main { margin-left: var(--rail-w); width: calc(100% - var(--rail-w)); }
+  .hasNav .top { padding-left: 2px; }
+  .hasNav .main { padding-left: 2px; }
+
+  .nav { left: 10px; right: auto; top: calc(var(--top) + 8px); bottom: calc(var(--bottom) + 8px); width: 60px; height: auto; border-radius: 24px;
+    display: flex; flex-direction: column; align-items: center; justify-content: space-evenly; padding: 4px 0; }
+  .nav button { width: 60px; min-height: 48px; font-size: 10.5px; gap: 2px; }
+  .nav .ico { width: 44px; height: 28px; }
+
+  .card, .group { border-radius: 20px; }
+  .card { padding: 14px; gap: 10px; }
+  .item { min-height: 56px; padding: 8px 14px; }
+  .cols { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; align-items: start; }
+  .cols.wideLeft { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); }
+  .cols.rev { grid-template-columns: minmax(0, 250px) minmax(0, 1fr); }
+  .cols > .pane { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); align-content: start; }
+  .cols > .stick { position: sticky; top: calc(var(--top) + var(--head-h) + 4px); }
+  .list2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: start; }
+  .list2 > .stick { position: sticky; top: calc(var(--top) + var(--head-h) + 4px); }
+
+  /* what is left under the header, for the things that should fill the screen */
+  .stage { border-radius: 22px; }
+  .hero, .map { height: calc(var(--vh) - var(--top) - var(--bottom) - var(--head-h) - 24px); min-height: 200px; }
+  .map { border-radius: 22px; }
+  .big h1 { font-size: 28px; }
+  .big p { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nextCard { border-radius: 22px; }
+  .nextCard .stage { height: max(96px, calc(var(--vh) - var(--top) - var(--bottom) - var(--head-h) - 262px)); }
+  .nextFoot { padding: 4px 14px 12px; }
+  .nextFoot .n { font-size: 18px; }
+  .stat { padding: 9px 14px; border-radius: 18px; }
+  .stat b { font-size: 24px; }
+  .action .iconTile { width: 48px; height: 48px; }
+  .infoRow { padding: 9px 14px; }
+
   .chips { margin: 0; padding: 2px 0; }
-  .fab { right: 32px; bottom: 28px; }
-  .sheet { left: auto; right: 24px; bottom: 24px; width: 460px; border-radius: 30px; max-height: calc(100vh - 48px); }
-  .map { height: calc(100vh - 150px); }
-  .list2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; align-items: start; }
+  .chips { gap: 6px; }
+  .chip { height: 40px; padding: 0 12px; font-size: 13.5px; gap: 6px; }
+  .routeType { padding: 9px 14px; border-radius: 18px; }
+  .param { padding: 8px 4px 8px 10px; gap: 12px; }
+  .param .illus { width: 84px; height: 56px; }
+  .bigNum.xl b { font-size: 52px; }
+  .check { min-height: 48px; padding: 4px 14px; }
+  textarea.input { min-height: 72px; }
+
+  .fab { right: 16px; bottom: calc(var(--bottom) + 16px); }
+  .sheet { left: auto; right: 10px; top: calc(var(--top) + 10px); bottom: calc(var(--bottom) + 10px); width: min(430px, 58vw); max-height: none; border-radius: 24px; padding: 14px 16px 16px; gap: 12px; align-content: start; animation-name: side; }
+  .sheet .grabber { display: none; }
+  .sheet h2 { font-size: 20px; }
+  .photos img, .photos .ph, .addPhoto { width: 68px; height: 68px; border-radius: 14px; }
+
+  .login { max-width: 760px; flex-direction: row; align-items: center; gap: 28px; padding-top: calc(var(--top) + 12px); padding-bottom: calc(var(--bottom) + 12px); }
+  .loginSide, .loginForm { display: flex; flex-direction: column; gap: 12px; flex: 1; min-width: 0; }
+  .login h1 { font-size: 36px; margin-top: 8px; }
+  .login .lead { margin: 0; }
+  .input { min-height: 46px; padding: 10px 14px; }
+}
+@keyframes side { from { transform: translateX(40px); opacity: 0; } }
+
+/* a pane taller than the screen must scroll with the page, not stay pinned */
+@media (orientation: landscape) and (min-width: 600px) and (max-height: 540px) {
+  .stick.tall { position: static; }
+}
+/* the RC Pro's height */
+@media (orientation: landscape) and (min-width: 600px) and (max-height: 400px) {
+  .big h1 { font-size: 24px; }
+  .nav button { min-height: 46px; }
+  .list2 > .stick { position: static; }
+}
+
+/* a tablet or a desktop window: room for cards side by side */
+@media (orientation: landscape) and (min-width: 1000px) and (min-height: 600px) {
+  :root { --rail-w: 104px; --head-h: 72px; }
+  .top { padding-left: 28px; padding-right: 28px; }
+  .top h1 { font-size: 34px; }
+  .main { padding-left: 28px; padding-right: 28px; max-width: 1280px; margin: 0 auto; gap: 14px; }
+  .hasNav .main { max-width: none; padding-right: 28px; }
+  .hasNav .top { padding-right: 28px; }
+  .nav { left: 16px; width: 76px; justify-content: flex-start; gap: 6px; padding: 14px 0; }
+  .nav .mark { display: block; width: 26px; height: 4px; border-radius: 4px; background: var(--spectral); margin: 6px 0 12px; }
+  .nav button { width: 76px; min-height: 60px; font-size: 11px; }
+  .nav .ico { width: 52px; height: 34px; }
+  .cols { gap: 18px; }
+  .cols.wideLeft { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); }
+  .cols.rev { grid-template-columns: minmax(0, 340px) minmax(0, 1fr); }
+  .big h1 { font-size: 40px; }
+  .params.grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; background: none; box-shadow: none; overflow: visible; border-radius: 0; }
+  .params.grid .param { border: 0; border-radius: 20px; background: var(--s1); box-shadow: var(--sh1); padding: 12px; align-items: center; }
+  .params.grid .illus { width: 110px; height: 74px; }
+  .checks.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; background: none; box-shadow: none; overflow: visible; border-radius: 0; }
+  .checks.grid .check { border: 0; min-height: 60px; border-radius: 20px; background: var(--s1); box-shadow: var(--sh1); }
+  .bigNum.xl b { font-size: 84px; letter-spacing: -.04em; }
+  .sheet { width: 460px; right: 24px; top: auto; bottom: 24px; max-height: calc(var(--vh) - 48px); }
 }

@@ -36,6 +36,7 @@ export function ChecklistTab({ brief, onSaved }: { brief: Brief; onSaved(): void
           </div>
           <div className="bar"><i style={{ width: `${(done / items.length) * 100}%` }} /></div>
         </section>
+        <button className="btn primary block onlyRemote" disabled={!done || !brief.canWrite} onClick={() => void save()}><ClipboardCheck size={18} /> {t('finish')}</button>
       </div>
       <div className="pane">
         <div className="group checks grid">
@@ -49,7 +50,7 @@ export function ChecklistTab({ brief, onSaved }: { brief: Brief; onSaved(): void
         <label className="field"><span>{t('checklistNote')}</span>
           <textarea className="input" style={{ minHeight: 70 }} maxLength={2000} value={notes} onChange={(e) => setNotes(e.target.value)} /></label>
         {!brief.canWrite && <div className="banner">{t('readOnly')}</div>}
-        <button className="btn primary block" disabled={!done || !brief.canWrite} onClick={() => void save()}><ClipboardCheck size={18} /> {t('finish')}</button>
+        <button className="btn primary block onlyStack" disabled={!done || !brief.canWrite} onClick={() => void save()}><ClipboardCheck size={18} /> {t('finish')}</button>
         {brief.checklists.length > 0 && (
           <section className="group">
             <div className="groupHead">{t('lastChecklists')}</div>

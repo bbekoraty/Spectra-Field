@@ -26,10 +26,11 @@ export function MapTab({ brief }: { brief: Brief }) {
     const plain = { version: 8 as const, sources: {}, layers: [{ id: 'bg', type: 'background' as const, paint: { 'background-color': '#e7e8e6' } }] }
     offlineStyle().catch(() => { setNote(t('mapNeedsSignal')); return plain }).then((style) => {
       if (gone || !el.current) return
-      const m = new maplibregl.Map({ container: el.current, style, attributionControl: { compact: true },
+      const m = new maplibregl.Map({ container: el.current, style, attributionControl: false,
         ...(box ? { bounds: [[box[0], box[1]], [box[2], box[3]]] as [[number, number], [number, number]], fitBoundsOptions: { padding: 60, maxZoom: 18 } } : { center: [100.5, 13.75], zoom: 5 }) })
       map.current = m
       m.addControl(new maplibregl.NavigationControl({ showCompass: true }), 'top-right')
+      m.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-left')
       m.on('load', () => {
         if (a.footprint) {
           m.addSource('asset', { type: 'geojson', data: { type: 'Feature', geometry: a.footprint, properties: {} } })
@@ -65,12 +66,12 @@ export function MapTab({ brief }: { brief: Brief }) {
   return <>
     <div className="map">
       <div ref={el} style={{ position: 'absolute', inset: 0 }} />
+      <div className="legend">
+        {a.footprint ? <span><i style={{ background: 'rgba(79,91,255,.25)', border: '2px solid #4f5bff' }} />{t('outline')}</span> : <span>{t('noOutline')}</span>}
+        <span><i style={{ background: '#171918', borderRadius: 12 }} />{t('notesHere')}</span>
+        <span><i style={{ background: '#f2884b', borderRadius: 12 }} />{t('myLocation')}</span>
+      </div>
       <button className="btn primary sm mapFab" onClick={locate}><LocateFixed size={18} /> {t('myLocation')}</button>
-    </div>
-    <div className="legend">
-      {a.footprint ? <span><i style={{ background: 'rgba(79,91,255,.25)', border: '2px solid #4f5bff' }} />{t('outline')}</span> : <span>{t('noOutline')}</span>}
-      <span><i style={{ background: '#171918', borderRadius: 12 }} />{t('notesHere')}</span>
-      <span><i style={{ background: '#f2884b', borderRadius: 12 }} />{t('myLocation')}</span>
     </div>
     {note && <div className="muted">{note}</div>}
     {error && <div className="err">{error}</div>}

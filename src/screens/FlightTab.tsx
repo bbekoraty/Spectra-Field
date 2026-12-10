@@ -16,15 +16,16 @@ export function FlightTab({ suggested }: { suggested?: Mission['key'] }) {
   const [open, setOpen] = useState<string | null>(null)
   const m = MISSIONS.find((x) => x.key === key) ?? MISSIONS[0]!
   return (
-    <div className="cols">
+    <>
+    <div className="chips" role="tablist">
+      {MISSIONS.map((x) => (
+        <button key={x.key} role="tab" aria-selected={x.key === key} className="chip" onClick={() => { setKey(x.key); setOpen(null) }}>
+          {ICON[x.icon]}<span>{L(x.name)}</span>
+        </button>
+      ))}
+    </div>
+    <div className="cols wideLeft">
       <div className="pane">
-        <div className="chips" role="tablist">
-          {MISSIONS.map((x) => (
-            <button key={x.key} role="tab" aria-selected={x.key === key} className="chip" onClick={() => { setKey(x.key); setOpen(null) }}>
-              {ICON[x.icon]}<span>{L(x.name)}</span>
-            </button>
-          ))}
-        </div>
         <div className="routeType"><Route size={18} /><span className="muted grow">{lang === 'th' ? 'ชนิดภารกิจใน Pilot 2' : 'Mission type in Pilot 2'}</span><b>{L(m.route)}</b></div>
         <div className="group params grid">
           {m.params.map((p) => {
@@ -43,11 +44,12 @@ export function FlightTab({ suggested }: { suggested?: Mission['key'] }) {
           })}
         </div>
       </div>
-      <div className="pane stick">
+      <div className="pane stick tall">
         <GsdCalc />
         <p className="muted" style={{ margin: '0 4px' }}>{lang === 'th' ? 'ค่าเริ่มต้นสำหรับวางแผน — ปรับตามหน้างาน ความปลอดภัย และกฎการบินในพื้นที่' : 'Starting values for planning — adjust to the site, safety and local flight rules'}</p>
       </div>
     </div>
+    </>
   )
 }
 

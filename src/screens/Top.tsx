@@ -16,7 +16,7 @@ export function Eyebrow({ children }: { children: ReactNode }) {
   return <span className="eyebrow"><i />{children}</span>
 }
 
-export function Top({ title, sub, canBack, right }: { title?: ReactNode; sub?: ReactNode; canBack?: boolean; right?: ReactNode }) {
+export function Top({ title, sub, canBack, right, lead }: { title?: ReactNode; sub?: ReactNode; canBack?: boolean; right?: ReactNode; lead?: ReactNode }) {
   const t = useT()
   const lang = useLang()
   const online = useOnline()
@@ -27,6 +27,7 @@ export function Top({ title, sub, canBack, right }: { title?: ReactNode; sub?: R
     <header className="top">
       {canBack && <button className="rbtn" aria-label={t('back')} onClick={back}><ArrowLeft size={20} /></button>}
       <div className="titles">
+        {lead}
         {sub && <div className="sub mono">{sub}</div>}
         {title && <h1>{title}</h1>}
       </div>

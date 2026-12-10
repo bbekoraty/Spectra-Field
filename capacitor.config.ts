@@ -6,7 +6,8 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   // the app's own origin inside the WebView (nothing is served from this address); Cloudflare Turnstile checks it
   server: { androidScheme: 'https', hostname: 'field.spectra-inspec.com' },
-  android: { allowMixedContent: false },
+  // Android 15 draws apps under the status bar; the WebView does not report that inset, so Capacitor keeps the app clear of it
+  android: { allowMixedContent: false, adjustMarginsForEdgeToEdge: 'auto' },
 }
 
 export default config
