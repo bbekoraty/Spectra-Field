@@ -17,6 +17,7 @@ const T = {
   mfaTitle: ['ยืนยันตัวตนสองขั้น', 'Two-step sign-in'],
   mfaCode: ['รหัส 6 หลักจากแอปยืนยันตัวตน', '6-digit code from your authenticator app'],
   verify: ['ยืนยัน', 'Verify'],
+  captchaFailed: ['โหลดการตรวจสอบความปลอดภัยไม่ได้ — ตรวจอินเทอร์เน็ตแล้วเปิดแอปใหม่', 'The security check could not load — check the connection and reopen the app'],
   notConfigured: ['ยังไม่ได้ตั้งค่าเซิร์ฟเวอร์ (.env)', 'Server not configured (.env)'],
   projects: ['โปรเจกต์', 'Projects'],
   assets: ['Asset', 'Assets'],

@@ -28,8 +28,8 @@ export function useAuthState(): { state: AuthState; email: string | null; refres
   return { state, email, refresh }
 }
 
-export async function signIn(email: string, password: string) {
-  const { error } = await db().auth.signInWithPassword({ email: email.trim(), password })
+export async function signIn(email: string, password: string, captchaToken?: string | null) {
+  const { error } = await db().auth.signInWithPassword({ email: email.trim(), password, ...(captchaToken ? { options: { captchaToken } } : {}) })
   if (error) throw new Error(error.message)
 }
 export async function verifyMfa(code: string) {

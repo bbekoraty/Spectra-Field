@@ -3,7 +3,8 @@
 # (allow "install unknown apps" on the remote / phone).
 #
 # Repository variables (Settings → Secrets and variables → Actions → Variables):
-#   VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY (the publishable key only), VITE_SUPABASE_GATEWAY_URL (optional)
+#   VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY (the publishable key only), VITE_SUPABASE_GATEWAY_URL (optional),
+#   VITE_TURNSTILE_SITE_KEY (when Supabase Auth CAPTCHA protection is on; add field.spectra-inspec.com to the widget's hostnames)
 name: Android APK
 on:
   push:
@@ -29,6 +30,7 @@ jobs:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
           VITE_SUPABASE_GATEWAY_URL: ${{ vars.VITE_SUPABASE_GATEWAY_URL }}
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.VITE_TURNSTILE_SITE_KEY }}
       - run: npx cap sync android
       - name: Build the APK
         working-directory: android

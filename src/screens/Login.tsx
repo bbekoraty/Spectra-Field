@@ -3,6 +3,7 @@ import { configured } from '../lib/env'
 import { signIn, signOut, verifyMfa } from '../lib/auth'
 import { useT, setLang, useLang } from '../lib/i18n'
 import { Eyebrow, Words } from './Top'
+import { useCaptcha } from '../lib/captcha'
 
 export function Login({ mfa, onDone }: { mfa: boolean; onDone(): void }) {
   const t = useT()
@@ -12,10 +13,11 @@ export function Login({ mfa, onDone }: { mfa: boolean; onDone(): void }) {
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const captcha = useCaptcha()
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     setBusy(true); setError(null)
-    try { if (mfa) await verifyMfa(code); else await signIn(email, password); onDone() } catch (x) { setError(x instanceof Error ? x.message : String(x)) } finally { setBusy(false) }
+    try { if (mfa) await verifyMfa(code); else await signIn(email, password, captcha.token); onDone() } catch (x) { setError(x instanceof Error ? x.message : String(x)); captcha.reset() } finally { setBusy(false) }
   }
   return (
     <form className="login" onSubmit={(e) => void submit(e)}>
@@ -34,7 +36,9 @@ export function Login({ mfa, onDone }: { mfa: boolean; onDone(): void }) {
           <input className="input" type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
         <label className="field"><span>{t('password')}</span>
           <input className="input" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></label>
-        <button className="btn primary block" disabled={busy || !configured || !email || !password}>{busy ? t('signingIn') : t('signIn')}</button>
+        {captcha.element}
+        {captcha.failed && <div className="err">{t('captchaFailed')}</div>}
+        <button className="btn primary block" disabled={busy || !configured || !email || !password || !captcha.ready}>{busy ? t('signingIn') : t('signIn')}</button>
       </>}
       {error && <div className="err">{error}</div>}
     </form>
