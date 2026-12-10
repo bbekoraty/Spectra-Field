@@ -139,25 +139,30 @@ describe('the route file', () => {
       expect(x).toContain('<wpml:droneSubEnumValue>1</wpml:droneSubEnumValue>')
       expect(x).toContain('<wpml:payloadEnumValue>89</wpml:payloadEnumValue>')
       expect(x).toContain('<wpml:takeOffSecurityHeight>21</wpml:takeOffSecurityHeight>')
-      expect(x).toContain('<wpml:globalRTHHeight>21</wpml:globalRTHHeight>')
+      expect(x).not.toContain('globalRTHHeight')
+      expect(x).toContain('<wpml:isUseFocalFactor>0</wpml:isUseFocalFactor>')
+      expect(x).toContain('xmlns:wpml="http://www.dji.com/wpmz/1.0.6"')
       expect((x.match(/<Placemark>/g) ?? []).length).toBe(p.shots.length)
       // every point: gimbal, zoom 168, hold still, photo with the zoom lens — in that order
       const order = [...x.matchAll(/<wpml:actionActuatorFunc>(\w+)</g)].map((r) => r[1])
-      expect(order.slice(0, 4)).toEqual(['gimbalRotate', 'zoom', 'hover', 'takePhoto'])
-      expect(order.length).toBe(p.shots.length * 4)
+      const want = x === way ? ['gimbalRotate', 'zoom', 'hover', 'focus', 'takePhoto'] : ['gimbalRotate', 'zoom', 'hover', 'takePhoto']
+      expect(order.slice(0, want.length)).toEqual(want)
+      expect(order.length).toBe(p.shots.length * want.length)
       expect((x.match(/<wpml:focalLength>168</g) ?? []).length).toBe(p.shots.length)
-      expect((x.match(/<wpml:payloadLensIndex>zoom</g) ?? []).length).toBe(p.shots.length)
+      expect((x.match(/<wpml:useGlobalPayloadLensIndex>1</g) ?? []).length).toBe(p.shots.length)
       expect(x).toContain('<wpml:hoverTime>1.5</wpml:hoverTime>')
       expect(x).toContain('<wpml:gimbalPitchRotateAngle>-90</wpml:gimbalPitchRotateAngle>')
       // tags balance
       const open = [...x.matchAll(/<([A-Za-z:]+)[ >]/g)].length, close = [...x.matchAll(/<\/([A-Za-z:]+)>/g)].length
       expect(open).toBe(close)
     }
+    expect((way.match(/<wpml:payloadLensIndex>visable</g) ?? []).length).toBe(p.shots.length)
+    expect(tpl).toContain('<wpml:imageFormat>visable</wpml:imageFormat>')
     expect(way).toContain('<wpml:executeHeightMode>relativeToStartPoint</wpml:executeHeightMode>')
     expect(tpl).toContain('<wpml:heightMode>relativeToStartPoint</wpml:heightMode>')
     expect((way.match(/<wpml:executeHeight>15.84</g) ?? []).length).toBe(p.shots.length)
     // the first point is where the plan says, within a centimetre
-    const [lon, lat] = way.match(/<coordinates>([^<]+)</)![1]!.split(',').map(Number) as [number, number]
+    const [lon, lat] = way.match(/<coordinates>([^<]+)</)![1]!.trim().split(',').map(Number) as [number, number]
     const want = toLonLat(m.lat!, m.lon!, p.shots[0]!.at)
     expect((lon - want[0]) * 108000).toBeLessThan(0.01)
     expect((lat - want[1]) * 110600).toBeLessThan(0.01)
@@ -175,5 +180,30 @@ describe('the route file', () => {
     const [lon, lat] = toLonLat(14.0793, 100.5988, [1, 1])
     expect((lat - 14.0793) * 110623).toBeCloseTo(1, 2)
     expect((lon - 100.5988) * 107990).toBeCloseTo(1, 2)
+  })
+})
+
+// The route DJI Pilot 2 itself wrote for the Matrice 4T (Waypoint1.kmz, exported on the remote on 11 Dec 2026):
+// every element we write must be one Pilot 2 writes in the same file, under the same parent.
+describe('against a route exported from DJI Pilot 2', () => {
+  const PILOT = {
+    'wpmz/template.kml': 'Document>createTime Document>updateTime Document>missionConfig missionConfig>flyToWaylineMode missionConfig>finishAction missionConfig>exitOnRCLost missionConfig>executeRCLostAction missionConfig>takeOffSecurityHeight missionConfig>globalTransitionalSpeed missionConfig>droneInfo droneInfo>droneEnumValue droneInfo>droneSubEnumValue missionConfig>waylineAvoidLimitAreaMode missionConfig>payloadInfo payloadInfo>payloadEnumValue payloadInfo>payloadSubEnumValue payloadInfo>payloadPositionIndex Document>Folder Folder>templateType Folder>templateId Folder>waylineCoordinateSysParam waylineCoordinateSysParam>coordinateMode waylineCoordinateSysParam>heightMode waylineCoordinateSysParam>positioningType Folder>autoFlightSpeed Folder>globalHeight Folder>caliFlightEnable Folder>gimbalPitchMode Folder>globalWaypointHeadingParam globalWaypointHeadingParam>waypointHeadingMode globalWaypointHeadingParam>waypointHeadingAngle globalWaypointHeadingParam>waypointPoiPoint globalWaypointHeadingParam>waypointHeadingPoiIndex Folder>globalWaypointTurnMode Folder>globalUseStraightLine Folder>Placemark Placemark>Point Point>coordinates Placemark>index Placemark>ellipsoidHeight Placemark>height Placemark>waypointHeadingParam waypointHeadingParam>waypointHeadingMode waypointHeadingParam>waypointHeadingAngle waypointHeadingParam>waypointPoiPoint waypointHeadingParam>waypointHeadingPathMode waypointHeadingParam>waypointHeadingPoiIndex Placemark>useGlobalHeight Placemark>useGlobalSpeed Placemark>useGlobalTurnParam Placemark>useStraightLine Placemark>actionGroup actionGroup>actionGroupId actionGroup>actionGroupStartIndex actionGroup>actionGroupEndIndex actionGroup>actionGroupMode actionGroup>actionTrigger actionTrigger>actionTriggerType actionGroup>action action>actionId action>actionActuatorFunc action>actionActuatorFuncParam actionActuatorFuncParam>gimbalRotateMode actionActuatorFuncParam>gimbalPitchRotateEnable actionActuatorFuncParam>gimbalPitchRotateAngle actionActuatorFuncParam>gimbalRollRotateEnable actionActuatorFuncParam>gimbalRollRotateAngle actionActuatorFuncParam>gimbalYawRotateEnable actionActuatorFuncParam>gimbalYawRotateAngle actionActuatorFuncParam>gimbalRotateTimeEnable actionActuatorFuncParam>gimbalRotateTime actionActuatorFuncParam>payloadPositionIndex actionActuatorFuncParam>focalLength actionActuatorFuncParam>isUseFocalFactor actionActuatorFuncParam>hoverTime actionActuatorFuncParam>fileSuffix actionActuatorFuncParam>useGlobalPayloadLensIndex Placemark>isRisky Folder>payloadParam payloadParam>payloadPositionIndex payloadParam>imageFormat',
+    'wpmz/waylines.wpml': 'Document>missionConfig missionConfig>flyToWaylineMode missionConfig>finishAction missionConfig>exitOnRCLost missionConfig>executeRCLostAction missionConfig>takeOffSecurityHeight missionConfig>globalTransitionalSpeed missionConfig>droneInfo droneInfo>droneEnumValue droneInfo>droneSubEnumValue missionConfig>waylineAvoidLimitAreaMode missionConfig>payloadInfo payloadInfo>payloadEnumValue payloadInfo>payloadSubEnumValue payloadInfo>payloadPositionIndex Document>Folder Folder>templateId Folder>executeHeightMode Folder>waylineId Folder>distance Folder>duration Folder>autoFlightSpeed Folder>realTimeFollowSurfaceByFov Folder>Placemark Placemark>Point Point>coordinates Placemark>index Placemark>executeHeight Placemark>waypointSpeed Placemark>waypointHeadingParam waypointHeadingParam>waypointHeadingMode waypointHeadingParam>waypointHeadingAngle waypointHeadingParam>waypointPoiPoint waypointHeadingParam>waypointHeadingAngleEnable waypointHeadingParam>waypointHeadingPathMode waypointHeadingParam>waypointHeadingPoiIndex Placemark>waypointTurnParam waypointTurnParam>waypointTurnMode waypointTurnParam>waypointTurnDampingDist Placemark>useStraightLine Placemark>actionGroup actionGroup>actionGroupId actionGroup>actionGroupStartIndex actionGroup>actionGroupEndIndex actionGroup>actionGroupMode actionGroup>actionTrigger actionTrigger>actionTriggerType actionGroup>action action>actionId action>actionActuatorFunc action>actionActuatorFuncParam actionActuatorFuncParam>gimbalRotateMode actionActuatorFuncParam>gimbalPitchRotateEnable actionActuatorFuncParam>gimbalPitchRotateAngle actionActuatorFuncParam>gimbalRollRotateEnable actionActuatorFuncParam>gimbalRollRotateAngle actionActuatorFuncParam>gimbalYawRotateEnable actionActuatorFuncParam>gimbalYawRotateAngle actionActuatorFuncParam>gimbalRotateTimeEnable actionActuatorFuncParam>gimbalRotateTime actionActuatorFuncParam>payloadPositionIndex actionActuatorFuncParam>focalLength actionActuatorFuncParam>isUseFocalFactor actionActuatorFuncParam>hoverTime actionActuatorFuncParam>focusX actionActuatorFuncParam>focusY actionActuatorFuncParam>focusRegionWidth actionActuatorFuncParam>focusRegionHeight actionActuatorFuncParam>isPointFocus actionActuatorFuncParam>isInfiniteFocus actionActuatorFuncParam>isCalibrationFocus actionActuatorFuncParam>fileSuffix actionActuatorFuncParam>useGlobalPayloadLensIndex actionActuatorFuncParam>payloadLensIndex Placemark>waypointGimbalHeadingParam waypointGimbalHeadingParam>waypointGimbalPitchAngle waypointGimbalHeadingParam>waypointGimbalYawAngle Placemark>isRisky Placemark>waypointWorkType',
+  }
+  const pairs = (xml: string) => {
+    const out = new Set<string>(), stack: string[] = []
+    for (const m of xml.matchAll(/<(\/)?(?:wpml:)?([A-Za-z]+)[^>]*>/g)) {
+      if (m[2] === 'xml' || m[2] === 'kml') continue
+      if (m[1]) stack.pop(); else { if (stack.length) out.add(`${stack[stack.length - 1]}>${m[2]}`); stack.push(m[2]!) }
+    }
+    return out
+  }
+  it('writes only elements Pilot 2 writes, in the same places, and all of them', () => {
+    const m = meta(), files = unzipSync(roofKmz(planRoof(m, CORNERS, DEFAULTS, DAY), DEFAULTS, m))
+    for (const name of ['wpmz/template.kml', 'wpmz/waylines.wpml'] as const) {
+      const ours = pairs(strFromU8(files[name]!)), theirs = new Set(PILOT[name].split(' '))
+      expect([...ours].filter((x) => !theirs.has(x))).toEqual([])
+      expect([...theirs].filter((x) => !ours.has(x))).toEqual([])
+    }
   })
 })

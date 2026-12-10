@@ -93,7 +93,7 @@ export interface Settings {
   tilt: number
   /** how far the roof's highest point is above the spot the laser hit, metres */
   topAbove: number
-  /** take-off security height and return height above the take-off point; null = route height + TRAVEL_DEFAULT */
+  /** take-off security height above the take-off point; null = route height + TRAVEL_DEFAULT */
   travel: number | null
 }
 export const DEFAULTS: Settings = { lens: 'tele', distance: 15, tilt: 0, topAbove: 0, travel: null }
@@ -238,13 +238,17 @@ export function toLonLat(lat0: number, lon0: number, p: XY): [number, number] {
 
 // ---- DJI WPML -------------------------------------------------------------------------------------------------------
 /*
- * Element names and values follow DJI's WPML reference (Cloud API documentation: template.kml, waylines.wpml, common
- * elements). Matrice 4T: droneEnumValue 99 / sub 1, payloadEnumValue 89 (Cloud API product list).
- * NOT yet confirmed by importing into DJI Pilot 2 and flying: see docs/roof-route.md.
+ * Written the way DJI Pilot 2 itself writes a waypoint route for the Matrice 4T: element for element after a route
+ * made and exported on the remote (Waypoint1.kmz, 11 Dec 2026 — gimbal, zoom 168, hover, photo). From that file:
+ * namespace wpmz/1.0.6, droneEnumValue 99 / sub 1, payloadEnumValue 89; the zoom is the 35 mm equivalent focal
+ * length with isUseFocalFactor 0; Pilot 2 adds an area focus before each photo in waylines.wpml; the photo's lens
+ * comes from the route's imageFormat ("visable" — DJI's spelling — is the visible camera at the zoom then set);
+ * the return height is not in the file (it is the aircraft's own RTH setting).
+ * Importing our file into Pilot 2 and flying it is still to be tried: see docs/roof-route.md.
  */
 export const DRONE = { enum: 99, sub: 1, payload: 89 }
+export const IMAGE_FORMAT = 'visable'
 const n = (x: number, d = 2) => x.toFixed(d).replace(/\.?0+$/, '') || '0'
-const esc = (s: string) => s.replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' })[c]!)
 
 function mission(p: Plan) {
   return `    <wpml:missionConfig>
@@ -254,11 +258,11 @@ function mission(p: Plan) {
       <wpml:executeRCLostAction>goBack</wpml:executeRCLostAction>
       <wpml:takeOffSecurityHeight>${n(p.travel)}</wpml:takeOffSecurityHeight>
       <wpml:globalTransitionalSpeed>${n(TRANSIT_SPEED)}</wpml:globalTransitionalSpeed>
-      <wpml:globalRTHHeight>${n(p.travel)}</wpml:globalRTHHeight>
       <wpml:droneInfo>
         <wpml:droneEnumValue>${DRONE.enum}</wpml:droneEnumValue>
         <wpml:droneSubEnumValue>${DRONE.sub}</wpml:droneSubEnumValue>
       </wpml:droneInfo>
+      <wpml:waylineAvoidLimitAreaMode>0</wpml:waylineAvoidLimitAreaMode>
       <wpml:payloadInfo>
         <wpml:payloadEnumValue>${DRONE.payload}</wpml:payloadEnumValue>
         <wpml:payloadSubEnumValue>0</wpml:payloadSubEnumValue>
@@ -266,30 +270,26 @@ function mission(p: Plan) {
       </wpml:payloadInfo>
     </wpml:missionConfig>`
 }
-const heading = (p: Plan) => `<wpml:waypointHeadingMode>smoothTransition</wpml:waypointHeadingMode>
-          <wpml:waypointHeadingAngle>${n(p.heading, 1)}</wpml:waypointHeadingAngle>
-          <wpml:waypointPoiPoint>0.000000,0.000000,0.000000</wpml:waypointPoiPoint>
-          <wpml:waypointHeadingAngleEnable>1</wpml:waypointHeadingAngleEnable>
-          <wpml:waypointHeadingPathMode>followBadArc</wpml:waypointHeadingPathMode>`
-/** at every point, in this order: turn the gimbal, zoom, hold still, take the photo with the zoom lens */
-function actions(p: Plan, lens: Lens, i: number) {
-  const act = (id: number, func: string, body: string) => `          <wpml:action>
-            <wpml:actionId>${id}</wpml:actionId>
+const point = (lat: number, lon: number, s: Shot) => { const [x, y] = toLonLat(lat, lon, s.at); return `        <Point>
+          <coordinates>
+            ${x.toFixed(9)},${y.toFixed(9)}
+          </coordinates>
+        </Point>` }
+/**
+ * At every point, in this order: turn the gimbal, zoom, hold still, (focus,) take the photo. `executed` is the form
+ * of waylines.wpml: numbered actions, the focus Pilot 2 adds, and the lens written out on the photo.
+ */
+function actions(p: Plan, lens: Lens, i: number, executed: boolean) {
+  let id = 0
+  const act = (func: string, body: string) => `          <wpml:action>
+            <wpml:actionId>${executed ? id++ : 0}</wpml:actionId>
             <wpml:actionActuatorFunc>${func}</wpml:actionActuatorFunc>
             <wpml:actionActuatorFuncParam>
 ${body.split('\n').map((l) => `              ${l}`).join('\n')}
             </wpml:actionActuatorFuncParam>
           </wpml:action>`
-  return `        <wpml:actionGroup>
-          <wpml:actionGroupId>${i}</wpml:actionGroupId>
-          <wpml:actionGroupStartIndex>${i}</wpml:actionGroupStartIndex>
-          <wpml:actionGroupEndIndex>${i}</wpml:actionGroupEndIndex>
-          <wpml:actionGroupMode>sequence</wpml:actionGroupMode>
-          <wpml:actionTrigger>
-            <wpml:actionTriggerType>reachPoint</wpml:actionTriggerType>
-          </wpml:actionTrigger>
-${act(0, 'gimbalRotate', `<wpml:gimbalHeadingYawBase>north</wpml:gimbalHeadingYawBase>
-<wpml:gimbalRotateMode>absoluteAngle</wpml:gimbalRotateMode>
+  const list = [
+    act('gimbalRotate', `<wpml:gimbalRotateMode>absoluteAngle</wpml:gimbalRotateMode>
 <wpml:gimbalPitchRotateEnable>1</wpml:gimbalPitchRotateEnable>
 <wpml:gimbalPitchRotateAngle>${n(p.gimbalPitch, 1)}</wpml:gimbalPitchRotateAngle>
 <wpml:gimbalRollRotateEnable>0</wpml:gimbalRollRotateEnable>
@@ -298,14 +298,32 @@ ${act(0, 'gimbalRotate', `<wpml:gimbalHeadingYawBase>north</wpml:gimbalHeadingYa
 <wpml:gimbalYawRotateAngle>0</wpml:gimbalYawRotateAngle>
 <wpml:gimbalRotateTimeEnable>0</wpml:gimbalRotateTimeEnable>
 <wpml:gimbalRotateTime>0</wpml:gimbalRotateTime>
-<wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>`)}
-${act(1, 'zoom', `<wpml:focalLength>${lens.focal35}</wpml:focalLength>
-<wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>`)}
-${act(2, 'hover', `<wpml:hoverTime>${n(HOVER_S, 1)}</wpml:hoverTime>`)}
-${act(3, 'takePhoto', `<wpml:fileSuffix>R${String(p.shots[i]!.row + 1).padStart(2, '0')}P${String(i + 1).padStart(3, '0')}</wpml:fileSuffix>
+<wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>`),
+    act('zoom', `<wpml:focalLength>${lens.focal35}</wpml:focalLength>
+<wpml:isUseFocalFactor>0</wpml:isUseFocalFactor>
+<wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>`),
+    act('hover', `<wpml:hoverTime>${n(HOVER_S, 1)}</wpml:hoverTime>`),
+    ...(executed ? [act('focus', `<wpml:focusX>0.25</wpml:focusX>
+<wpml:focusY>0.25</wpml:focusY>
+<wpml:focusRegionWidth>0.5</wpml:focusRegionWidth>
+<wpml:focusRegionHeight>0.5</wpml:focusRegionHeight>
+<wpml:isPointFocus>0</wpml:isPointFocus>
+<wpml:isInfiniteFocus>0</wpml:isInfiniteFocus>
 <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
-<wpml:payloadLensIndex>zoom</wpml:payloadLensIndex>
-<wpml:useGlobalPayloadLensIndex>0</wpml:useGlobalPayloadLensIndex>`)}
+<wpml:isCalibrationFocus>0</wpml:isCalibrationFocus>`)] : []),
+    act('takePhoto', `<wpml:fileSuffix>R${String(p.shots[i]!.row + 1).padStart(2, '0')}P${String(i + 1).padStart(3, '0')}</wpml:fileSuffix>
+<wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
+<wpml:useGlobalPayloadLensIndex>1</wpml:useGlobalPayloadLensIndex>${executed ? `\n<wpml:payloadLensIndex>${IMAGE_FORMAT}</wpml:payloadLensIndex>` : ''}`),
+  ]
+  return `        <wpml:actionGroup>
+          <wpml:actionGroupId>${i}</wpml:actionGroupId>
+          <wpml:actionGroupStartIndex>${i}</wpml:actionGroupStartIndex>
+          <wpml:actionGroupEndIndex>${i}</wpml:actionGroupEndIndex>
+          <wpml:actionGroupMode>sequence</wpml:actionGroupMode>
+          <wpml:actionTrigger>
+            <wpml:actionTriggerType>reachPoint</wpml:actionTriggerType>
+          </wpml:actionTrigger>
+${list.join('\n')}
         </wpml:actionGroup>`
 }
 const HEAD = `<?xml version="1.0" encoding="UTF-8"?>
@@ -313,35 +331,42 @@ const HEAD = `<?xml version="1.0" encoding="UTF-8"?>
   <Document>`
 
 export function waylinesWpml(p: Plan, lens: Lens, lat: number, lon: number): string {
-  const marks = p.shots.map((s, i) => {
-    const [x, y] = toLonLat(lat, lon, s.at)
-    return `      <Placemark>
-        <Point>
-          <coordinates>${x.toFixed(9)},${y.toFixed(9)}</coordinates>
-        </Point>
+  const marks = p.shots.map((s, i) => `      <Placemark>
+${point(lat, lon, s)}
         <wpml:index>${i}</wpml:index>
         <wpml:executeHeight>${n(s.height)}</wpml:executeHeight>
         <wpml:waypointSpeed>${n(SPEED)}</wpml:waypointSpeed>
         <wpml:waypointHeadingParam>
-          ${heading(p)}
+          <wpml:waypointHeadingMode>smoothTransition</wpml:waypointHeadingMode>
+          <wpml:waypointHeadingAngle>${n(p.heading, 1)}</wpml:waypointHeadingAngle>
+          <wpml:waypointPoiPoint>0.000000,0.000000,0.000000</wpml:waypointPoiPoint>
+          <wpml:waypointHeadingAngleEnable>1</wpml:waypointHeadingAngleEnable>
+          <wpml:waypointHeadingPathMode>followBadArc</wpml:waypointHeadingPathMode>
+          <wpml:waypointHeadingPoiIndex>0</wpml:waypointHeadingPoiIndex>
         </wpml:waypointHeadingParam>
         <wpml:waypointTurnParam>
           <wpml:waypointTurnMode>toPointAndStopWithDiscontinuityCurvature</wpml:waypointTurnMode>
           <wpml:waypointTurnDampingDist>0</wpml:waypointTurnDampingDist>
         </wpml:waypointTurnParam>
-        <wpml:useStraightLine>1</wpml:useStraightLine>
-${actions(p, lens, i)}
-      </Placemark>`
-  }).join('\n')
+        <wpml:useStraightLine>0</wpml:useStraightLine>
+${actions(p, lens, i, true)}
+        <wpml:waypointGimbalHeadingParam>
+          <wpml:waypointGimbalPitchAngle>0</wpml:waypointGimbalPitchAngle>
+          <wpml:waypointGimbalYawAngle>0</wpml:waypointGimbalYawAngle>
+        </wpml:waypointGimbalHeadingParam>
+        <wpml:isRisky>0</wpml:isRisky>
+        <wpml:waypointWorkType>0</wpml:waypointWorkType>
+      </Placemark>`).join('\n')
   return `${HEAD}
 ${mission(p)}
     <Folder>
       <wpml:templateId>0</wpml:templateId>
       <wpml:executeHeightMode>relativeToStartPoint</wpml:executeHeightMode>
       <wpml:waylineId>0</wpml:waylineId>
-      <wpml:distance>${n(p.lengthM, 1)}</wpml:distance>
+      <wpml:distance>${n(p.lengthM, 2)}</wpml:distance>
       <wpml:duration>${p.seconds}</wpml:duration>
       <wpml:autoFlightSpeed>${n(SPEED)}</wpml:autoFlightSpeed>
+      <wpml:realTimeFollowSurfaceByFov>0</wpml:realTimeFollowSurfaceByFov>
 ${marks}
     </Folder>
   </Document>
@@ -350,26 +375,26 @@ ${marks}
 }
 
 export function templateKml(p: Plan, lens: Lens, lat: number, lon: number, created: number): string {
-  const marks = p.shots.map((s, i) => {
-    const [x, y] = toLonLat(lat, lon, s.at)
-    return `      <Placemark>
-        <Point>
-          <coordinates>${x.toFixed(9)},${y.toFixed(9)}</coordinates>
-        </Point>
+  const marks = p.shots.map((s, i) => `      <Placemark>
+${point(lat, lon, s)}
         <wpml:index>${i}</wpml:index>
         <wpml:ellipsoidHeight>${n(s.height)}</wpml:ellipsoidHeight>
         <wpml:height>${n(s.height)}</wpml:height>
+        <wpml:waypointHeadingParam>
+          <wpml:waypointHeadingMode>smoothTransition</wpml:waypointHeadingMode>
+          <wpml:waypointHeadingAngle>${n(p.heading, 1)}</wpml:waypointHeadingAngle>
+          <wpml:waypointPoiPoint>0.000000,0.000000,0.000000</wpml:waypointPoiPoint>
+          <wpml:waypointHeadingPathMode>followBadArc</wpml:waypointHeadingPathMode>
+          <wpml:waypointHeadingPoiIndex>0</wpml:waypointHeadingPoiIndex>
+        </wpml:waypointHeadingParam>
         <wpml:useGlobalHeight>1</wpml:useGlobalHeight>
         <wpml:useGlobalSpeed>1</wpml:useGlobalSpeed>
-        <wpml:useGlobalHeadingParam>1</wpml:useGlobalHeadingParam>
         <wpml:useGlobalTurnParam>1</wpml:useGlobalTurnParam>
-        <wpml:useStraightLine>1</wpml:useStraightLine>
-        <wpml:gimbalPitchAngle>${n(p.gimbalPitch, 1)}</wpml:gimbalPitchAngle>
-${actions(p, lens, i)}
-      </Placemark>`
-  }).join('\n')
+        <wpml:useStraightLine>0</wpml:useStraightLine>
+${actions(p, lens, i, false)}
+        <wpml:isRisky>0</wpml:isRisky>
+      </Placemark>`).join('\n')
   return `${HEAD}
-    <wpml:author>SPECTRA Field</wpml:author>
     <wpml:createTime>${created}</wpml:createTime>
     <wpml:updateTime>${created}</wpml:updateTime>
 ${mission(p)}
@@ -379,20 +404,24 @@ ${mission(p)}
       <wpml:waylineCoordinateSysParam>
         <wpml:coordinateMode>WGS84</wpml:coordinateMode>
         <wpml:heightMode>relativeToStartPoint</wpml:heightMode>
+        <wpml:positioningType>GPS</wpml:positioningType>
       </wpml:waylineCoordinateSysParam>
       <wpml:autoFlightSpeed>${n(SPEED)}</wpml:autoFlightSpeed>
       <wpml:globalHeight>${n(p.height)}</wpml:globalHeight>
       <wpml:caliFlightEnable>0</wpml:caliFlightEnable>
-      <wpml:gimbalPitchMode>usePointSetting</wpml:gimbalPitchMode>
+      <wpml:gimbalPitchMode>manual</wpml:gimbalPitchMode>
       <wpml:globalWaypointHeadingParam>
-          ${heading(p)}
+        <wpml:waypointHeadingMode>followWayline</wpml:waypointHeadingMode>
+        <wpml:waypointHeadingAngle>0</wpml:waypointHeadingAngle>
+        <wpml:waypointPoiPoint>0.000000,0.000000,0.000000</wpml:waypointPoiPoint>
+        <wpml:waypointHeadingPoiIndex>0</wpml:waypointHeadingPoiIndex>
       </wpml:globalWaypointHeadingParam>
       <wpml:globalWaypointTurnMode>toPointAndStopWithDiscontinuityCurvature</wpml:globalWaypointTurnMode>
-      <wpml:globalUseStraightLine>1</wpml:globalUseStraightLine>
+      <wpml:globalUseStraightLine>0</wpml:globalUseStraightLine>
 ${marks}
       <wpml:payloadParam>
         <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
-        <wpml:imageFormat>zoom</wpml:imageFormat>
+        <wpml:imageFormat>${IMAGE_FORMAT}</wpml:imageFormat>
       </wpml:payloadParam>
     </Folder>
   </Document>
@@ -400,10 +429,9 @@ ${marks}
 `
 }
 
-/** The .kmz: a zip (stored, not compressed) with wpmz/template.kml and wpmz/waylines.wpml. Refuses a blocked plan. */
+/** The .kmz: a zip with wpmz/template.kml and wpmz/waylines.wpml, as Pilot 2 packs it. Refuses a blocked plan. */
 export function roofKmz(p: Plan, s: Settings, m: PhotoMeta, created = Date.now()): Uint8Array {
   if (p.blocks.length || !p.shots.length || m.lat == null || m.lon == null) throw new Error(`blocked: ${p.blocks.join(', ') || 'empty'}`)
   const lens = LENSES.find((l) => l.key === s.lens)!
-  return zipSync({ 'wpmz/template.kml': strToU8(templateKml(p, lens, m.lat, m.lon, created)), 'wpmz/waylines.wpml': strToU8(waylinesWpml(p, lens, m.lat, m.lon)) }, { level: 0 })
+  return zipSync({ 'wpmz/template.kml': strToU8(templateKml(p, lens, m.lat, m.lon, created)), 'wpmz/waylines.wpml': strToU8(waylinesWpml(p, lens, m.lat, m.lon)) }, { level: 6 })
 }
-export { esc as xmlEscape }

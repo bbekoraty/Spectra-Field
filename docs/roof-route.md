@@ -10,18 +10,34 @@ Tests: `npm test` (`src/lib/roofRoute.test.ts`, with the values of a real Matric
 
 ## Status: NOT flight-tested
 
-Nothing below has been imported into Pilot 2 or flown yet. The tool shows a notice saying so. Before any use over a
-customer's house, on the real remote and over open ground:
+The file format is now taken from DJI Pilot 2 itself; importing our file and flying it has not been tried. The tool
+shows a notice saying so. Before any use over a customer's house, on the real remote and over open ground:
 
 1. How the overview photo gets from the aircraft's SD card into the app (Pilot 2 album → file picker, or another way).
 2. Pilot 2 can import the KMZ from `Documents/SPECTRA Field/`.
-3. Pilot 2 shows the route correctly and really commands the lens (zoom lens photo), the zoom (168 mm) and the gimbal.
-   The best check of the file format: make a two-point route in Pilot 2 on the M4T with "zoom" and "take photo"
-   actions, export it, and compare its `wpmz/waylines.wpml` with ours.
+3. Pilot 2 shows the route correctly, and the aircraft really turns, tilts the gimbal, zooms to 168 mm, and saves the
+   telephoto photo at every point, where the frames drawn in the app say.
 
-Not confirmed from DJI's documentation (the public WPML reference predates the Matrice 4): the `wpmz` namespace
-version (we write 1.0.6), whether `wpml:focalLength` is the 35 mm equivalent on the M4T (we write 168 / 70), which
-gimbal pitch range the M4T accepts, and any minimum distance between waypoints (none is documented).
+## File format: after a route exported from Pilot 2 (11 Dec 2026)
+
+`Waypoint1.kmz` was made in Pilot 2 on the Matrice 4T (two waypoints; gimbal −90°, zoom, hover 2 s, photo) and
+exported. Our writer now produces the same elements under the same parents, no more and no fewer (a test holds the
+list). What that file settled:
+
+- namespace `http://www.dji.com/wpmz/1.0.6`; `droneEnumValue` 99 / sub 1; `payloadEnumValue` 89, sub 0.
+- `zoom`: `focalLength` 168 with `isUseFocalFactor` 0 — the 35 mm equivalent focal length.
+- Pilot 2 adds a `focus` action (area focus, centre half of the frame) before each photo in `waylines.wpml` only.
+- `takePhoto` uses the route's global lens setting (`useGlobalPayloadLensIndex` 1); the route's `imageFormat` was
+  `visable,ir` (DJI's spelling). We write `visable` alone: the visible camera at the zoom then set, no thermal photo.
+  **Still to see on a flight: that the saved photo is the telephoto one.**
+- No `gimbalHeadingYawBase` in `gimbalRotate`; in the template every action has `actionId` 0.
+- The return height is not in the file: it is the aircraft's own RTH altitude, set in Pilot 2. Our travel height is
+  the take-off security height only.
+- Lost link: leave the route and return (`executeLostAction` / `goBack`), the same as Pilot 2's default.
+- The zip is deflated.
+
+Still not known: the gimbal pitch range the M4T accepts in a route (the tilt option goes to −45°), and any minimum
+distance between waypoints (rows are about 1.9 m apart with the 168 mm lens at 15 m).
 
 ## What was checked on real M4T files (Nov 2026)
 
@@ -45,13 +61,13 @@ gimbal pitch range the M4T accepts, and any minimum distance between waypoints (
   the eave.
 - Lens: telephoto 168 mm (15 m → about 3.1 × 2.3 m, 0.38 mm/px) or medium telephoto 70 mm. No digital zoom.
 - Gimbal tilt up the slope (0–45°): the aircraft stands back down the slope by distance × sin(tilt).
-- At every point, in order: gimbal → zoom → hold still 1.5 s → photo with the zoom lens.
+- At every point, in order: gimbal → zoom → hold still 1.5 s → focus → photo.
 - Mission: `flyToWaylineMode` safely, `finishAction` goHome, on lost link leave the route and return, 1.5 m/s.
   Matrice 4T: `droneEnumValue` 99 / sub 1, `payloadEnumValue` 89 (DJI Cloud API product list).
 
 ## Limits that cannot be switched off
 
 - The camera stays at least 5 m above the roof's highest point ("roof top above the laser spot" is entered by the pilot).
-- Travel height (take-off security height and RTH height in the file) at least 2 m above the route.
+- Travel height (the take-off security height in the file) at least 2 m above the route. The RTH altitude is set in Pilot 2.
 - No export without a laser reading, without a height above take-off, or with corners in the wrong order.
 - Warnings: no RTK fix, photo more than 5° off straight down, photo from another day, more than 150 points.
