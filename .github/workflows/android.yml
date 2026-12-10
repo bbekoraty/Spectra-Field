@@ -1,0 +1,40 @@
+# Builds the Android app (APK) on every push to main, and on demand (Actions → Android APK → Run workflow).
+# The APK is attached to the run as an artifact ("spectra-field-apk"). Debug-signed: install by sideloading
+# (allow "install unknown apps" on the remote / phone).
+#
+# Repository variables (Settings → Secrets and variables → Actions → Variables):
+#   VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY (the publishable key only), VITE_SUPABASE_GATEWAY_URL (optional)
+name: Android APK
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: android-actions/setup-android@v3
+      - run: npm ci
+      - name: Build the web app
+        run: npm run build
+        env:
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_SUPABASE_GATEWAY_URL: ${{ vars.VITE_SUPABASE_GATEWAY_URL }}
+      - run: npx cap sync android
+      - name: Build the APK
+        working-directory: android
+        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+      - name: Name it
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk "spectra-field-$(node -p "require('./package.json').version")-${GITHUB_SHA::7}.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spectra-field-apk
+          path: spectra-field-*.apk
+          retention-days: 30
