@@ -44,8 +44,13 @@ export function roofLevel(m: Pick<PhotoMeta, 'relAlt' | 'absAlt' | 'lrfAbsAlt'>)
   return { level: m.relAlt - cameraAbove, cameraAbove }
 }
 
-// ---- the overview camera: photo pixels ↔ metres on the roof level --------------------------------------------------
+// ---- the overview camera: photo pixels ↔ metres on the roof --------------------------------------------------------
+export type XYZ = [number, number, number]   // east, north, and height above the level the laser hit
 export interface Camera { width: number; height: number; f: number; heading: number; tilt: number; above: number }
+/** The roof as a plane: through `at` (on the laser level), rising by `rise` metres per metre along the ground. */
+export interface Slope { at: XY; rise: XY }
+const FLAT: Slope = { at: [0, 0], rise: [0, 0] }
+const heightOn = (sl: Slope, p: XY) => sl.rise[0] * (p[0] - sl.at[0]) + sl.rise[1] * (p[1] - sl.at[1])
 
 export function cameraOf(m: PhotoMeta): Camera | null {
   const heading = photoHeading(m), level = roofLevel(m)
@@ -62,19 +67,21 @@ function axes(c: Camera) {
     up: [head[0] * Math.cos(t), head[1] * Math.cos(t), Math.sin(t)] as const,
   }
 }
-/** a pixel of the overview photo → the spot on the roof level under it; null when the pixel looks above that level */
-export function toGround(c: Camera, p: Px): XY | null {
+/** a pixel of the overview photo → the spot on the roof under it (the laser level when no slope is given) */
+export function toGround(c: Camera, p: Px, sl: Slope = FLAT): XY | null {
   const { right, fwd, up } = axes(c)
   const dx = (p[0] - c.width / 2) / c.f, dy = (p[1] - c.height / 2) / c.f
   const r = [0, 1, 2].map((i) => fwd[i]! + right[i]! * dx - up[i]! * dy)
-  if (r[2]! > -0.05) return null
-  const s = -c.above / r[2]!
-  return [r[0]! * s, r[1]! * s]
+  // the camera is at (0, 0, above); on the roof: z = rise · (xy − at)
+  const den = sl.rise[0] * r[0]! + sl.rise[1] * r[1]! - r[2]!
+  if (den < 0.05) return null
+  const k = (c.above + sl.rise[0] * sl.at[0] + sl.rise[1] * sl.at[1]) / den
+  return k > 0 ? [r[0]! * k, r[1]! * k] : null
 }
-/** a spot on the roof level → its pixel on the overview photo */
-export function toPhoto(c: Camera, g: XY): Px {
+/** a spot on the roof (z above the laser level) → its pixel on the overview photo */
+export function toPhoto(c: Camera, g: XY | XYZ): Px {
   const { right, fwd, up } = axes(c)
-  const P = [g[0], g[1], -c.above]
+  const P = [g[0], g[1], (g[2] ?? 0) - c.above]
   const dot = (a: readonly number[]) => a[0]! * P[0]! + a[1]! * P[1]! + a[2]! * P[2]!
   const z = dot(fwd)
   return [c.width / 2 + (c.f * dot(right)) / z, c.height / 2 - (c.f * dot(up)) / z]
@@ -82,48 +89,61 @@ export function toPhoto(c: Camera, g: XY): Px {
 
 // ---- the plan -------------------------------------------------------------------------------------------------------
 export interface Lens { key: 'tele' | 'mid'; focal35: number; px: [number, number] }
-/** Matrice 4T: telephoto 168 mm (8192 × 6144) and medium telephoto 70 mm (8064 × 6048), no digital zoom */
+/** Matrice 4T: telephoto 168 mm (7× in Pilot 2, 8192 × 6144) and medium telephoto 70 mm (8064 × 6048), no digital zoom */
 export const LENSES: Lens[] = [{ key: 'tele', focal35: 168, px: [8192, 6144] }, { key: 'mid', focal35: 70, px: [8064, 6048] }]
 
 export interface Settings {
   lens: Lens['key']
-  /** metres from the camera to the roof level along the view */
+  /** metres from the camera to the roof along the view */
   distance: number
-  /** gimbal tilt up the slope from straight down, degrees (0 = straight down) */
+  /** gimbal tilt up the slope from straight down, degrees (0 = straight down; equal to the pitch = square to the roof) */
   tilt: number
-  /** how far the roof's highest point is above the spot the laser hit, metres */
+  /**
+   * Roof pitch in degrees, or null for a flat plan. With a pitch every row follows the slope, so the distance to the
+   * roof stays the same from the eave to the ridge; without one every shot flies at one height above the laser level.
+   */
+  pitch: number | null
+  /** flat plan only: how far the roof's highest point is above the spot the laser hit, metres */
   topAbove: number
   /** take-off security height above the take-off point; null = route height + TRAVEL_DEFAULT */
   travel: number | null
 }
-export const DEFAULTS: Settings = { lens: 'tele', distance: 15, tilt: 0, topAbove: 0, travel: null }
+export const DEFAULTS: Settings = { lens: 'tele', distance: 15, tilt: 0, pitch: null, topAbove: 0, travel: null }
 export const OVERLAP = 0.2, MARGIN = 0.3, HOVER_S = 1.5
 /** fixed limits: nobody can switch these off */
-export const MIN_CLEARANCE = 5, MIN_TRAVEL_ABOVE = 2, TRAVEL_DEFAULT = 5, MAX_POINTS = 150, MAX_TILT_WARN = 5
+export const MIN_CLEARANCE = 5, MIN_TRAVEL_ABOVE = 2, TRAVEL_DEFAULT = 5, MAX_POINTS = 150, MAX_TILT_WARN = 5, MAX_PITCH = 50, PITCH_DOUBT = 10
 export const SPEED = 1.5, TRANSIT_SPEED = 3
 
 export interface Shot {
   /** where the camera stands, metres from the overview camera, and its height above the take-off point */
   at: XY; height: number
-  /** the centre of the photo on the roof level and the frame's corners */
-  target: XY; frame: [XY, XY, XY, XY]
+  /** the centre of the photo on the roof and the frame's corners (with their heights above the laser level) */
+  target: XYZ; frame: [XYZ, XYZ, XYZ, XYZ]
   row: number; col: number
+  /** metres up the slope from the eave, on the ground plan: of the target and of the camera */
+  v: number; vAt: number
 }
 export type Block = 'no-laser' | 'no-rel-alt' | 'no-position' | 'no-camera' | 'corners' | 'order' | 'clearance' | 'travel' | 'empty'
-export type Warn = 'no-rtk' | 'tilted' | 'other-day' | 'many' | 'not-wide'
+export type Warn = 'no-rtk' | 'tilted' | 'other-day' | 'many' | 'not-wide' | 'pitch-doubt'
 export interface Plan {
   shots: Shot[]
   heading: number            // aircraft heading: up the slope
   gimbalPitch: number
-  height: number             // every shot's height above the take-off point
+  /** the highest and the lowest shot, above the take-off point */
+  height: number; heightMin: number
   roofLevel: number
-  clearance: number          // camera above the roof's highest point
+  /** the nearest the camera comes to the roof (to its highest point in a flat plan) */
+  clearance: number
   travel: number
-  frame: [number, number]    // metres along the eave × up the slope
+  frame: [number, number]    // metres along the eave × up the slope (along the roof's surface)
   mmPerPx: number
   rows: number; cols: number
   lengthM: number; seconds: number
-  face: [XY, XY, XY, XY]
+  face: [XYZ, XYZ, XYZ, XYZ]
+  /** the face on the ground plan: v of the eave and of the ridge, and their heights above the take-off point */
+  eave: { v: number; height: number }; ridge: { v: number; height: number }
+  /** the pitch the photo itself suggests if the face is a rectangle (the ridge looks longer when it is nearer), or null */
+  pitchSeen: number | null
   blocks: Block[]; warns: Warn[]
 }
 
@@ -151,6 +171,58 @@ function touches(q: XY[], r: XY[]) {
 export const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
 
 /**
+ * The four corners on the roof. The eave gives the direction along the roof (u); up the slope (v) is square to it.
+ * With a pitch the roof is a plane through the laser spot rising along v, and since v comes from the corners and the
+ * corners from the plane, it is settled in a few rounds.
+ */
+function layFace(cam: Camera, corners: Px[], pitch: number): { g: [XY, XY, XY, XY]; u: XY; v: XY; spot: XY } | 'corners' | 'order' {
+  const spot = toGround(cam, [cam.width / 2, cam.height / 2])
+  if (!spot) return 'corners'
+  let slope: Slope = FLAT, out: { g: [XY, XY, XY, XY]; u: XY; v: XY; spot: XY } | null = null
+  for (let round = 0; round < (pitch > 0 ? 5 : 1); round++) {
+    const g = corners.map((p) => toGround(cam, p, slope))
+    if (g.some((p) => !p)) return 'corners'
+    const [el, er, rr, rl] = g as [XY, XY, XY, XY]
+    const eave = sub(er, el), len = Math.hypot(eave[0], eave[1])
+    if (len < 0.3) return 'corners'
+    const u: XY = [eave[0] / len, eave[1] / len]
+    let v: XY = [-u[1], u[0]]
+    if (dot(v, add(sub(rl, el), sub(rr, er))) < 0) v = [-v[0], -v[1]]
+    out = { g: [el, er, rr, rl], u, v, spot }
+    const k = Math.tan(rad(pitch))
+    slope = { at: spot, rise: [v[0] * k, v[1] * k] }
+  }
+  const { g: [el, er, rr, rl], u, v } = out!
+  // Seen from the eave looking up the slope, "right" is to the right: with the corners in the asked order the eave
+  // runs left → right. Marked the other way round (ridge first, or mirrored) the aircraft would face down the slope.
+  if (cross(u, v) <= 0) return 'order'
+  // both ridge corners must lie up the slope, the ridge must run the same way as the eave, and the face must not fold
+  const turn = [el, er, rr, rl].map((p, i, q) => Math.sign(cross(sub(q[(i + 1) % 4]!, p), sub(q[(i + 2) % 4]!, q[(i + 1) % 4]!))))
+  if (dot(sub(rl, el), v) <= 0.2 || dot(sub(rr, er), v) <= 0.2 || dot(sub(rr, rl), u) <= 0 || !turn.every((x) => x === turn[0] && x !== 0)) return 'order'
+  return out!
+}
+
+/**
+ * The pitch at which the ridge comes out as long as the eave: what the photo itself says about the slope, if the face
+ * is a rectangle. Null when the face is not one (a hip face narrows to the ridge) or the photo cannot tell.
+ */
+export function pitchSeen(cam: Camera, corners: Px[]): number | null {
+  if (corners.length !== 4) return null
+  const diff = (pitch: number) => {
+    const f = layFace(cam, corners, pitch)
+    if (typeof f === 'string') return null
+    return Math.hypot(...sub(f.g[2], f.g[3])) - Math.hypot(...sub(f.g[1], f.g[0]))
+  }
+  const d0 = diff(0)
+  if (d0 == null || d0 <= 0.02) return null       // the ridge is not longer than the eave: nothing to read
+  let lo = 0, hi = 60
+  const dh = diff(hi)
+  if (dh == null || dh > 0) return null
+  for (let i = 0; i < 24; i++) { const mid = (lo + hi) / 2, d = diff(mid); if (d == null) return null; if (d > 0) lo = mid; else hi = mid }
+  return Math.round((lo + hi) / 2)
+}
+
+/**
  * The plan for one roof face. `corners` are pixels on the overview photo in the order eave left, eave right,
  * ridge right, ridge left. `now` is the day the route is made (the photo must be from the same flight day).
  */
@@ -170,61 +242,67 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
   if (!taken || Number.isNaN(taken.getTime()) || !sameDay(taken, now)) warns.push('other-day')
 
   const lens = LENSES.find((l) => l.key === s.lens)!
-  const t = rad(s.tilt)
+  const pitch = s.pitch == null ? 0 : Math.min(MAX_PITCH, Math.max(0, s.pitch))
+  const t = rad(s.tilt), th = rad(pitch)
   const aspect = lens.px[1] / lens.px[0], wEq = DIAG_35 / Math.hypot(1, aspect)
-  const fw = (s.distance * wEq) / lens.focal35, fh = (s.distance * wEq * aspect) / lens.focal35 / Math.cos(t)
-  const above = s.distance * Math.cos(t)
-  const height = (level?.level ?? 0) + above
-  const clearance = above - s.topAbove
+  // the frame on the roof's surface: along the eave, and up the slope (longer when the view is not square to the roof)
+  const fw = (s.distance * wEq) / lens.focal35, fh = (s.distance * wEq * aspect) / lens.focal35 / Math.cos(th - t)
+  const fv = fh * Math.cos(th)                       // the same, measured on the ground plan
+  const above = s.distance * Math.cos(t)             // camera above the spot it looks at
+  // nearest to the roof: square to the surface with a pitch; down to the highest point in a flat plan
+  const clearance = s.pitch == null ? above - s.topAbove : s.distance * Math.cos(th - t)
   if (clearance < MIN_CLEARANCE - 1e-9) blocks.push('clearance')
-  const travel = s.travel ?? Math.ceil(height + TRAVEL_DEFAULT)
-  if (travel < height + MIN_TRAVEL_ABOVE - 1e-9) blocks.push('travel')
+  const base = level?.level ?? 0
 
-  const empty = (): Plan => ({ shots: [], heading: 0, gimbalPitch: -90 + s.tilt, height, roofLevel: level?.level ?? 0, clearance, travel, frame: [fw, fh], mmPerPx: (fw / lens.px[0]) * 1000,
-    rows: 0, cols: 0, lengthM: 0, seconds: 0, face: [[0, 0], [0, 0], [0, 0], [0, 0]], blocks, warns })
+  const empty = (): Plan => {
+    const height = base + above, travel = s.travel ?? Math.ceil(height + TRAVEL_DEFAULT)
+    if (travel < height + MIN_TRAVEL_ABOVE - 1e-9 && !blocks.includes('travel')) blocks.push('travel')
+    return { shots: [], heading: 0, gimbalPitch: -90 + s.tilt, height, heightMin: height, roofLevel: base, clearance, travel, frame: [fw, fh], mmPerPx: (fw / lens.px[0]) * 1000,
+      rows: 0, cols: 0, lengthM: 0, seconds: 0, face: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], eave: { v: 0, height: base }, ridge: { v: 0, height: base }, pitchSeen: null, blocks, warns }
+  }
   if (!cam || corners.length !== 4) { if (cam && corners.length !== 4) blocks.push('corners'); return empty() }
-  const g = corners.map((p) => toGround(cam, p))
-  if (g.some((p) => !p)) { blocks.push('corners'); return empty() }
-  const [el, er, rr, rl] = g as [XY, XY, XY, XY]
-  const eave = sub(er, el), len = Math.hypot(eave[0], eave[1])
-  if (len < 0.3) { blocks.push('corners'); return empty() }
-  const u: XY = [eave[0] / len, eave[1] / len]
-  let v: XY = [-u[1], u[0]]
-  const up = add(sub(rl, el), sub(rr, er))
-  if (dot(v, up) < 0) v = [-v[0], -v[1]]
-  // Seen from the eave looking up the slope, "right" is to the right: with the corners in the asked order the eave
-  // runs left → right. Marked the other way round (ridge first, or mirrored) the aircraft would face down the slope.
-  if (cross(u, v) <= 0) { blocks.push('order'); return empty() }
-  // both ridge corners must lie up the slope, the ridge must run the same way as the eave, and the face must not fold
-  const turn = [el, er, rr, rl].map((p, i, q) => Math.sign(cross(sub(q[(i + 1) % 4]!, p), sub(q[(i + 2) % 4]!, q[(i + 1) % 4]!))))
-  if (dot(sub(rl, el), v) <= 0.2 || dot(sub(rr, er), v) <= 0.2 || dot(sub(rr, rl), u) <= 0 || !turn.every((x) => x === turn[0] && x !== 0)) { blocks.push('order'); return empty() }
+  const face = layFace(cam, corners, pitch)
+  if (typeof face === 'string') { blocks.push(face); return empty() }
+  const { g: [el, er, rr, rl], u, v, spot } = face
+  const sl: Slope = pitch > 0 ? { at: spot, rise: [v[0] * Math.tan(th), v[1] * Math.tan(th)] } : FLAT
+  const z = (p: XY) => heightOn(sl, p)
+  const xyz = (p: XY): XYZ => [p[0], p[1], z(p)]
 
   const uv = (p: XY): XY => [dot(sub(p, el), u), dot(sub(p, el), v)]
   const q = [el, er, rr, rl].map(uv)
+  const vMin = Math.min(...q.map((p) => p[1])), vMax = Math.max(...q.map((p) => p[1]))
   const us = centres(Math.min(...q.map((p) => p[0])), Math.max(...q.map((p) => p[0])), fw)
-  const vs = centres(Math.min(...q.map((p) => p[1])), Math.max(...q.map((p) => p[1])), fh)
+  const vs = centres(vMin, vMax, fv)
   const world = (a: number, b: number): XY => add(add(el, u, a), v, b)
   const shots: Shot[] = []
   vs.forEach((b, row) => {
-    const line = us.map((a, col) => ({ a, col })).filter(({ a }) => touches(q, [[a - fw / 2, b - fh / 2], [a + fw / 2, b - fh / 2], [a + fw / 2, b + fh / 2], [a - fw / 2, b + fh / 2]]))
+    const line = us.map((a, col) => ({ a, col })).filter(({ a }) => touches(q, [[a - fw / 2, b - fv / 2], [a + fw / 2, b - fv / 2], [a + fw / 2, b + fv / 2], [a - fw / 2, b + fv / 2]]))
     if (shots.length && line.length) {   // start each row at the end nearest to where the last one stopped
       const last = shots[shots.length - 1]!.target
-      const d = (a: number) => Math.hypot(...sub(world(a, b), last))
+      const d = (a: number) => Math.hypot(...sub(world(a, b), [last[0], last[1]]))
       if (d(line[line.length - 1]!.a) < d(line[0]!.a)) line.reverse()
     }
     for (const { a, col } of line) {
-      const target = world(a, b)
-      shots.push({ target, at: add(target, v, -s.distance * Math.sin(t)), height, row, col,
-        frame: [world(a - fw / 2, b + fh / 2), world(a + fw / 2, b + fh / 2), world(a + fw / 2, b - fh / 2), world(a - fw / 2, b - fh / 2)] })
+      const target = world(a, b), back = s.distance * Math.sin(t)
+      shots.push({ target: xyz(target), at: add(target, v, -back), height: base + z(target) + above, row, col, v: b, vAt: b - back,
+        frame: [xyz(world(a - fw / 2, b + fv / 2)), xyz(world(a + fw / 2, b + fv / 2)), xyz(world(a + fw / 2, b - fv / 2)), xyz(world(a - fw / 2, b - fv / 2))] })
     }
   })
   if (!shots.length) blocks.push('empty')
   if (shots.length > MAX_POINTS) warns.push('many')
-  const lengthM = shots.slice(1).reduce((sum, x, i) => sum + Math.hypot(...sub(x.at, shots[i]!.at)), 0)
+  const hs = shots.map((x) => x.height)
+  const height = shots.length ? Math.max(...hs) : base + above, heightMin = shots.length ? Math.min(...hs) : height
+  const travel = s.travel ?? Math.ceil(height + TRAVEL_DEFAULT)
+  if (travel < height + MIN_TRAVEL_ABOVE - 1e-9) blocks.push('travel')
+  const seen = pitchSeen(cam, corners)
+  if (s.pitch != null && seen != null && Math.abs(seen - pitch) > PITCH_DOUBT) warns.push('pitch-doubt')
+  const lengthM = shots.slice(1).reduce((sum, x, i) => sum + Math.hypot(x.at[0] - shots[i]!.at[0], x.at[1] - shots[i]!.at[1], x.height - shots[i]!.height), 0)
   return {
-    shots, heading: norm180(deg(Math.atan2(v[0], v[1]))), gimbalPitch: -90 + s.tilt, height, roofLevel: level!.level, clearance, travel,
+    shots, heading: norm180(deg(Math.atan2(v[0], v[1]))), gimbalPitch: -90 + s.tilt, height, heightMin, roofLevel: base, clearance, travel,
     frame: [fw, fh], mmPerPx: (fw / lens.px[0]) * 1000, rows: vs.length, cols: us.length,
-    lengthM, seconds: Math.round(lengthM / SPEED + shots.length * (HOVER_S + 5)), face: [el, er, rr, rl], blocks, warns,
+    lengthM, seconds: Math.round(lengthM / SPEED + shots.length * (HOVER_S + 5)), face: [xyz(el), xyz(er), xyz(rr), xyz(rl)],
+    eave: { v: vMin, height: base + Math.min(z(el), z(er)) }, ridge: { v: vMax, height: base + Math.max(z(rr), z(rl)) + (s.pitch == null ? s.topAbove : 0) },
+    pitchSeen: seen, blocks, warns,
   }
 }
 
@@ -387,7 +465,7 @@ ${point(lat, lon, s)}
           <wpml:waypointHeadingPathMode>followBadArc</wpml:waypointHeadingPathMode>
           <wpml:waypointHeadingPoiIndex>0</wpml:waypointHeadingPoiIndex>
         </wpml:waypointHeadingParam>
-        <wpml:useGlobalHeight>1</wpml:useGlobalHeight>
+        <wpml:useGlobalHeight>${Math.abs(s.height - p.height) < 0.005 ? 1 : 0}</wpml:useGlobalHeight>
         <wpml:useGlobalSpeed>1</wpml:useGlobalSpeed>
         <wpml:useGlobalTurnParam>1</wpml:useGlobalTurnParam>
         <wpml:useStraightLine>0</wpml:useStraightLine>

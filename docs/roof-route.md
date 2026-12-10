@@ -65,9 +65,43 @@ distance between waypoints (rows are about 1.9 m apart with the 168 mm lens at 1
 - Mission: `flyToWaylineMode` safely, `finishAction` goHome, on lost link leave the route and return, 1.5 m/s.
   Matrice 4T: `droneEnumValue` 99 / sub 1, `payloadEnumValue` 89 (DJI Cloud API product list).
 
+## Roof pitch (a switch, off by default)
+
+Off: the plan is flat. Every shot flies at one height, the laser level plus the distance; the pilot enters how far
+the roof's highest point is above the laser spot, and the 5 m limit is measured to that point. On a real slope the
+rows near the ridge are then closer than set and their frames smaller: with the ridge 3 m above the laser spot at
+15 m the overlap along the eave is gone.
+
+On: the roof is a plane through the laser spot rising at the pitch along v.
+- The four corners are laid on that plane (the direction up the slope comes from the corners and the corners from
+  the plane, so it is settled in a few rounds). A test rebuilds a 30° face to the millimetre.
+- Each row flies at its own height, so the distance to the roof is the same from the eave to the ridge; the frame is
+  measured on the roof's surface. The 5 m limit is the shortest distance from the camera to the surface.
+- Switching it on sets the gimbal tilt to the pitch (the camera square to the roof, which also keeps the whole frame
+  in focus: at 15 m the telephoto lens is sharp to the pixel over only about 0.8–1.5 m of depth, by calculation).
+- "Pitch from the photo": if the face is a rectangle, the ridge looks longer than the eave by how much nearer it is;
+  the app reads the pitch off that (23° for the test panel) and offers it. A pitch set more than 10° away from it
+  gives a warning: set too steep, the eave rows fly lower than they should.
+
+## Preview before export
+
+The route can only be exported from "Preview the flight": the photo from above with every frame, the path and the
+current point; a side view along the slope to scale (take-off level, roof from eave to ridge, each row's camera
+and its line of sight, travel height); step, slide or play through the points; heights, distance, heading, gimbal
+and the warnings once more.
+
+## Heights and speeds (why these values)
+
+- 15 m with the 168 mm lens (7× in Pilot 2): 3.1 × 2.3 m per photo, 0.38 mm/px. 10–12 m gives 0.25–0.30 mm/px for
+  1.5–2× the shots and a shallower depth of field. The telephoto lens focuses from 3 m.
+- 1.5 m/s between points 1.4–2.2 m apart that all end in a stop: more speed gains nothing and swings more.
+  3 m/s to the first point (Pilot 2's own default is 15 m/s). Hold still 1.5 s, then focus, then the photo.
+- About 7–8 s a point; the 150-point warning is about 20 minutes.
+
 ## Limits that cannot be switched off
 
-- The camera stays at least 5 m above the roof's highest point ("roof top above the laser spot" is entered by the pilot).
+- The camera stays at least 5 m from the roof: from its highest point in a flat plan (entered by the pilot), from its
+  surface with the pitch on.
 - Travel height (the take-off security height in the file) at least 2 m above the route. The RTH altitude is set in Pilot 2.
 - No export without a laser reading, without a height above take-off, or with corners in the wrong order.
 - Warnings: no RTK fix, photo more than 5° off straight down, photo from another day, more than 150 points.

@@ -1,15 +1,16 @@
-import { Download, HelpCircle, ImagePlus, Minus, Plus, RotateCcw, Undo2 } from 'lucide-react'
+import { Eye, HelpCircle, ImagePlus, Minus, Plus, RotateCcw, Undo2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import { useLang, useT, type Key } from '../../lib/i18n'
 import { addRoute, fileName, saveToDevice } from '../../lib/library'
 import { readPhotoMeta, type PhotoMeta } from '../../lib/photoMeta'
-import { DEFAULTS, MIN_CLEARANCE, MIN_TRAVEL_ABOVE, cameraOf, photoHeading, planRoof, roofKmz, roofLevel, toPhoto, type Block, type Px, type Settings, type Warn } from '../../lib/roofRoute'
+import { DEFAULTS, MAX_PITCH, MIN_CLEARANCE, MIN_TRAVEL_ABOVE, cameraOf, photoHeading, planRoof, roofKmz, roofLevel, toPhoto, type Block, type Px, type Settings, type Warn } from '../../lib/roofRoute'
 import { fmtDate } from '../../lib/geo'
 import { compass } from './SunTool'
+import { RoofPreview } from './RoofPreview'
 
 const CORNER: Key[] = ['rrEaveL', 'rrEaveR', 'rrRidgeR', 'rrRidgeL']
 const BLOCK: Record<Block, Key> = { 'no-laser': 'rrNoLaser', 'no-rel-alt': 'rrNoRelAlt', 'no-position': 'rrNoPosition', 'no-camera': 'rrNoCamera', corners: 'rrBadCorners', order: 'rrBadOrder', clearance: 'rrTooClose', travel: 'rrTravelLow', empty: 'rrBadCorners' }
-const WARN: Record<Warn, Key> = { 'no-rtk': 'rrNoRtk', tilted: 'rrTilted', 'other-day': 'rrOtherDay', many: 'rrMany', 'not-wide': 'rrNotWide' }
+const WARN: Record<Warn, Key> = { 'no-rtk': 'rrNoRtk', tilted: 'rrTilted', 'other-day': 'rrOtherDay', many: 'rrMany', 'not-wide': 'rrNotWide', 'pitch-doubt': 'rrPitchDoubt' }
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
 /** A number changed by − / + only, so the remote's keyboard is never needed. */
@@ -41,6 +42,7 @@ export function RoofRouteTool() {
   const [help, setHelp] = useState(false)
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState<string | null>(null)
+  const [preview, setPreview] = useState(false)
   const svg = useRef<SVGSVGElement>(null)
   const drag = useRef<number | null>(null)
   useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.url) }, [photo])
@@ -165,13 +167,25 @@ export function RoofRouteTool() {
         {helpCard}
         <section className="card">
           <div className="seg">
-            <button aria-pressed={s.lens === 'tele'} onClick={() => set({ lens: 'tele' })}>168 mm</button>
-            <button aria-pressed={s.lens === 'mid'} onClick={() => set({ lens: 'mid' })}>70 mm</button>
+            <button aria-pressed={s.lens === 'tele'} onClick={() => set({ lens: 'tele' })}>168 mm · 7x</button>
+            <button aria-pressed={s.lens === 'mid'} onClick={() => set({ lens: 'mid' })}>70 mm · 2.9x</button>
           </div>
           <div className="row"><span className="muted grow">{t('rrDistance')}</span><span className="pill mono">{s.distance.toFixed(1)} m</span></div>
           <input className="range" type="range" min={MIN_CLEARANCE} max={40} step={0.5} value={s.distance} onChange={(e) => set({ distance: Number(e.target.value), travel: null })} aria-label={t('rrDistance')} />
-          <Stepper label={t('rrTopAbove')} value={s.topAbove} unit="m" step={0.5} min={0} max={15} onChange={(v) => set({ topAbove: v })} />
-          <Stepper label={t('rrTilt')} value={s.tilt} unit="°" step={5} min={0} max={45} onChange={(v) => set({ tilt: v, travel: null })} />
+          <div className="row">
+            <span className="muted grow">{t('rrPitch')}</span>
+            <div className="seg small" role="group" aria-label={t('rrPitch')}>
+              <button aria-pressed={s.pitch == null} onClick={() => set({ pitch: null, tilt: 0, travel: null })}>{t('rrOff')}</button>
+              <button aria-pressed={s.pitch != null} onClick={() => { if (s.pitch == null) { const p = plan?.pitchSeen ?? 30; set({ pitch: p, tilt: Math.min(45, p), travel: null }) } }}>{t('rrOn')}</button>
+            </div>
+          </div>
+          {s.pitch == null
+            ? <Stepper label={t('rrTopAbove')} value={s.topAbove} unit="m" step={0.5} min={0} max={15} onChange={(v) => set({ topAbove: v })} />
+            : <>
+              <Stepper label={t('rrPitchDeg')} value={s.pitch} unit="°" step={1} min={1} max={MAX_PITCH} onChange={(v) => set({ pitch: v, tilt: s.tilt === s.pitch ? Math.min(45, v) : s.tilt, travel: null })} />
+              {plan?.pitchSeen != null && plan.pitchSeen !== s.pitch && <button className="btn sm" onClick={() => set({ pitch: plan.pitchSeen!, tilt: s.tilt === s.pitch ? Math.min(45, plan.pitchSeen!) : s.tilt, travel: null })}>{t('rrPitchSeen')} ≈ {plan.pitchSeen}°</button>}
+            </>}
+          <Stepper label={t('rrTilt')} value={s.tilt} unit="°" step={s.pitch == null ? 5 : 1} min={0} max={45} onChange={(v) => set({ tilt: v, travel: null })} />
           {plan && <Stepper label={t('rrTravel')} value={plan.travel} unit="m" step={1} min={Math.ceil(plan.height + MIN_TRAVEL_ABOVE)} max={120} onChange={(v) => set({ travel: v })} />}
         </section>
         {plan && corners.length === 4 && plan.shots.length > 0 && (
@@ -179,18 +193,20 @@ export function RoofRouteTool() {
             <div className="bigNum"><b className="spec">{plan.shots.length}</b><span>{t('rrShots')} · {plan.rows} × {plan.cols} · ≈ {mmss(plan.seconds)}</span></div>
             <div className="kv"><span>{t('frameSize')}</span><b>{plan.frame[0].toFixed(1)} × {plan.frame[1].toFixed(1)} m · {plan.mmPerPx.toFixed(2)} mm/px</b></div>
             <div className="kv"><span>{t('rrClearance')}</span><b>{plan.clearance.toFixed(1)} m</b></div>
-            <div className="kv"><span>{t('rrHeight')}</span><b>{plan.height.toFixed(1)} m · {t('rrTravel')} {plan.travel.toFixed(0)} m</b></div>
+            <div className="kv"><span>{t('rrHeight')}</span><b>{plan.height - plan.heightMin > 0.05 ? `${plan.heightMin.toFixed(1)}–` : ''}{plan.height.toFixed(1)} m · {t('rrTravel')} {plan.travel.toFixed(0)} m</b></div>
             <div className="kv"><span>{t('rrHeading')}</span><b>{plan.heading.toFixed(0)}° {compass(plan.heading, th)} · gimbal {plan.gimbalPitch.toFixed(0)}°</b></div>
           </section>
         )}
         <section className="card">
           <label className="field"><span>{t('name')}</span><input className="input" maxLength={80} enterKeyHint="done" value={name} onChange={(e) => { setSaved(null); setName(e.target.value) }} /></label>
-          <div className="muted">{t('rrSameSpot')}</div>
           {saved && <div className="banner ok">{t('exported')} {saved}</div>}
-          {error && <div className="err">{error}</div>}
-          <button className="btn primary block" disabled={!ready || busy || !name.trim()} onClick={() => void send()}><Download size={18} /> {t('exportRoute')}</button>
+          <button className="btn primary block" disabled={!ready || !name.trim()} onClick={() => { setError(null); setPreview(true) }}><Eye size={18} /> {t('rrPreview')}</button>
         </section>
       </div>
+      {preview && ready && plan && cam && (
+        <RoofPreview plan={plan} cam={cam} s={s} photo={photo.url} size={[W, H]} warns={plan.warns.map((w) => [w, WARN[w]])}
+          busy={busy} saved={saved} error={error} onExport={() => void send()} onClose={() => setPreview(false)} />
+      )}
     </div>
   )
 }

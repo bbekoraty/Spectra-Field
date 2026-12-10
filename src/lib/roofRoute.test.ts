@@ -126,6 +126,84 @@ describe('the plan', () => {
   })
 })
 
+describe('a pitched roof', () => {
+  // a rectangular face 6 m along the eave, 4 m up the slope on the plan, pitched 30°, with the laser spot (the photo
+  // centre) half-way up: its corners as the overview camera really sees them
+  const PITCH = 30, K = Math.tan((PITCH * Math.PI) / 180)
+  const m = meta({ gimbalRoll: 0, gimbalYaw: 0, flightYaw: 0 })             // the top of the photo faces north
+  const cam = cameraOf(m)!
+  const seen = (e: number, n: number): Px => toPhoto(cam, [e, n, n * K])     // the roof rises to the north
+  const FACE: Px[] = [seen(-3, -2), seen(3, -2), seen(3, 2), seen(-3, 2)]
+  const on = { ...DEFAULTS, pitch: PITCH, tilt: PITCH }
+
+  it('finds the face where it really is, not stretched towards the ridge', () => {
+    const p = planRoof(m, FACE, on, DAY)
+    expect(p.blocks).toEqual([])
+    const want = [[-3, -2], [3, -2], [3, 2], [-3, 2]]
+    p.face.forEach((c, i) => { expect(c[0]).toBeCloseTo(want[i]![0]!, 3); expect(c[1]).toBeCloseTo(want[i]![1]!, 3); expect(c[2]).toBeCloseTo(want[i]![1]! * K, 3) })
+    // a flat plan of the same photo puts the ridge too wide and too far, the eave too narrow
+    const flat = planRoof(m, FACE, DEFAULTS, DAY)
+    expect(Math.abs(flat.face[2]![0])).toBeGreaterThan(3.5)
+    expect(Math.abs(flat.face[0]![0])).toBeLessThan(2.7)
+    expect(p.heading).toBeCloseTo(0, 3)
+  })
+  it('keeps the same distance to the roof on every row', () => {
+    const p = planRoof(m, FACE, on, DAY)
+    expect(p.rows).toBeGreaterThan(1)
+    for (const s of p.shots) {
+      // camera position relative to the laser level
+      const cz = s.height - p.roofLevel, c = [s.at[0], s.at[1], cz]
+      expect(Math.hypot(c[0]! - s.target[0], c[1]! - s.target[1], c[2]! - s.target[2])).toBeCloseTo(15, 6)
+      // square to the roof: the nearest roof point is the target itself
+      const perp = (cz - s.at[1] * K) * Math.cos((PITCH * Math.PI) / 180)
+      expect(perp).toBeCloseTo(15, 6)
+    }
+    expect(p.clearance).toBeCloseTo(15, 6)
+    // rows climb with the roof
+    expect(p.height - p.heightMin).toBeGreaterThan(1.5)
+    const first = p.shots[0]!, last = p.shots[p.shots.length - 1]!
+    expect(last.height - first.height).toBeCloseTo((last.target[1] - first.target[1]) * K, 6)
+    expect(p.eave.height).toBeCloseTo(p.roofLevel - 2 * K, 3)
+    expect(p.ridge.height).toBeCloseTo(p.roofLevel + 2 * K, 3)
+    expect(p.travel).toBe(Math.ceil(p.height + 5))
+  })
+  it('measures the frame on the roof surface, so rows overlap by 20 % along the slope', () => {
+    const p = planRoof(m, FACE, on, DAY)
+    expect(p.frame[1]).toBeCloseTo(2.32, 2)
+    const rows = [...new Set(p.shots.map((s) => s.v))]
+    for (let i = 1; i < rows.length; i++) expect((rows[i]! - rows[i - 1]!) / Math.cos((PITCH * Math.PI) / 180)).toBeLessThanOrEqual(p.frame[1] * 0.8 + 1e-6)
+    // straight down on the same roof the frame is longer along the slope
+    expect(planRoof(m, FACE, { ...on, tilt: 0 }, DAY).frame[1]).toBeCloseTo(2.32 / Math.cos((PITCH * Math.PI) / 180), 2)
+  })
+  it('draws every frame back on the photo inside the picture of the roof', () => {
+    const p = planRoof(m, FACE, on, DAY)
+    for (const s of p.shots) { const [x, y] = toPhoto(cam, s.target); expect(x).toBeGreaterThan(0); expect(x).toBeLessThan(4032); expect(y).toBeGreaterThan(0); expect(y).toBeLessThan(3024) }
+  })
+  it('reads the pitch off the photo of a rectangular face, and doubts a pitch far from it', () => {
+    expect(planRoof(m, FACE, on, DAY).pitchSeen).toBe(30)
+    expect(planRoof(m, FACE, on, DAY).warns).not.toContain('pitch-doubt')
+    expect(planRoof(m, FACE, { ...on, pitch: 10, tilt: 10 }, DAY).warns).toContain('pitch-doubt')
+    expect(planRoof(m, FACE, DEFAULTS, DAY).warns).not.toContain('pitch-doubt')       // switched off: nothing to doubt
+    expect(planRoof(meta(), CORNERS, DEFAULTS, DAY).pitchSeen).toBeNull()                // a face drawn as a rectangle on a flat photo
+  })
+  it('still keeps 5 m from the roof surface', () => {
+    expect(planRoof(m, FACE, { ...on, distance: 5 }, DAY).blocks).toEqual([])
+    expect(planRoof(m, FACE, { ...on, distance: 5, tilt: 0 }, DAY).blocks).toContain('clearance')   // 5 m straight down is 4.3 m from a 30° roof
+    expect(planRoof(m, FACE, { ...on, distance: 4.5 }, DAY).blocks).toContain('clearance')
+  })
+  it('writes each point with its own height', () => {
+    const p = planRoof(m, FACE, on, DAY), files = unzipSync(roofKmz(p, on, m))
+    const way = strFromU8(files['wpmz/waylines.wpml']!), tpl = strFromU8(files['wpmz/template.kml']!)
+    const hs = [...way.matchAll(/<wpml:executeHeight>([^<]+)</g)].map((r) => Number(r[1]))
+    expect(hs.length).toBe(p.shots.length)
+    hs.forEach((h, i) => expect(h).toBeCloseTo(p.shots[i]!.height, 2))
+    expect(new Set(hs).size).toBe(p.rows)
+    expect(tpl).toContain('<wpml:useGlobalHeight>0</wpml:useGlobalHeight>')
+    expect(way).toContain('<wpml:gimbalPitchRotateAngle>-60</wpml:gimbalPitchRotateAngle>')
+    expect(way).toContain(`<wpml:takeOffSecurityHeight>${p.travel}</wpml:takeOffSecurityHeight>`)
+  })
+})
+
 describe('the route file', () => {
   it('is a zip with the two WPML files, heights relative to take-off, the M4T and its zoom lens', () => {
     const m = meta(), p = planRoof(m, CORNERS, DEFAULTS, DAY)

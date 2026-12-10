@@ -429,3 +429,31 @@ html.typing { overflow: hidden; }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .card > * { min-width: 0; }
 .card > .row > .grow { min-width: 0; }
+
+/* roof route: pitch switch and the flight preview */
+.seg.small { width: 132px; flex: none; }
+.seg.small button { min-height: 36px; font-size: 13.5px; }
+.preview { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; background: var(--bg); animation: fadeIn .2s ease; }
+.previewTop { display: flex; align-items: center; gap: 12px; padding: calc(var(--top) + 8px) 12px 6px 18px; }
+.previewTop h2 { margin: 0; font-size: 20px; font-weight: 400; }
+.previewBody { flex: 1; min-height: 0; overflow: auto; display: grid; gap: 12px; padding: 4px 14px 12px; align-content: start; -webkit-overflow-scrolling: touch; }
+.previewPhoto { height: 46vw; max-height: 300px; }
+.previewPhoto svg { cursor: default; }
+.previewSide { display: grid; gap: 12px; align-content: start; min-width: 0; }
+.sideStage { height: 230px; }
+.sideStage svg { padding: 26px 6px 4px; }
+.previewInfo .bigNum b { font-size: 34px; }
+.previewBar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 14px calc(var(--bottom) + 10px); border-top: 1px solid var(--line); background: var(--s1); }
+.previewBar .range { min-width: 120px; flex: 1; }
+.previewSaved { flex-basis: 100%; order: -1; }
+@media (orientation: landscape) and (min-width: 600px) {
+  .previewTop { padding-top: calc(var(--top) + 4px); padding-bottom: 2px; }
+  .previewTop .rbtn { width: 40px; height: 40px; }
+  .previewBody { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); overflow: hidden; padding-bottom: 8px; }
+  .previewPhoto { height: 100%; max-height: none; min-height: 0; }
+  .previewSide { overflow: auto; max-height: 100%; -webkit-overflow-scrolling: touch; }
+  .sideStage { height: 190px; }
+  .previewBar { padding: 6px 14px calc(var(--bottom) + 6px); flex-wrap: nowrap; }
+  .previewBar .rbtn { width: 40px; height: 40px; flex: none; }
+  .previewSaved { flex-basis: auto; order: 0; max-width: 40%; }
+}
