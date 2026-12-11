@@ -15,7 +15,7 @@ const WARN: Record<Warn, Key> = { 'no-rtk': 'rrNoRtk', tilted: 'rrTilted', 'othe
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
 /** A number changed by − / + only, so the remote's keyboard is never needed. */
-function Stepper({ label, value, unit, step, min, max, digits, onChange }: { label: string; value: number; unit: string; step: number; min: number; max: number; digits?: number; onChange(v: number): void }) {
+export function Stepper({ label, value, unit, step, min, max, digits, onChange }: { label: string; value: number; unit: string; step: number; min: number; max: number; digits?: number; onChange(v: number): void }) {
   const set = (v: number) => onChange(Math.min(max, Math.max(min, Math.round(v / step) * step)))
   return (
     <div className="row stepper">

@@ -177,6 +177,14 @@ export interface Plan {
   blocks: Block[]; warns: Warn[]
 }
 
+/** What the route file needs of a plan: the roof plan has it, and so does the wall plan (lib/facadeRoute.ts). */
+export interface WpShot {
+  at: XY; height: number; row: number
+  /** this point's own gimbal pitch, and further pitches photographed from the same point after it */
+  pitch?: number; more?: number[]
+}
+export interface WpPlan { shots: WpShot[]; heading: number; gimbalPitch: number; height: number; travel: number; lengthM: number; seconds: number; manualYaw: boolean }
+
 const sub = (a: XY, b: XY): XY => [a[0] - b[0], a[1] - b[1]]
 const add = (a: XY, b: XY, k = 1): XY => [a[0] + b[0] * k, a[1] + b[1] * k]
 const dot = (a: XY, b: XY) => a[0] * b[0] + a[1] * b[1]
@@ -398,7 +406,7 @@ export const DRONE = { enum: 99, sub: 1, payload: 89 }
 export const IMAGE_FORMAT = 'visable'
 const n = (x: number, d = 2) => x.toFixed(d).replace(/\.?0+$/, '') || '0'
 
-function mission(p: Plan) {
+function mission(p: WpPlan) {
   return `    <wpml:missionConfig>
       <wpml:flyToWaylineMode>safely</wpml:flyToWaylineMode>
       <wpml:finishAction>goHome</wpml:finishAction>
@@ -418,7 +426,7 @@ function mission(p: Plan) {
       </wpml:payloadInfo>
     </wpml:missionConfig>`
 }
-const point = (lat: number, lon: number, s: Shot) => { const [x, y] = toLonLat(lat, lon, s.at); return `        <Point>
+const point = (lat: number, lon: number, s: WpShot) => { const [x, y] = toLonLat(lat, lon, s.at); return `        <Point>
           <coordinates>
             ${x.toFixed(9)},${y.toFixed(9)}
           </coordinates>
@@ -427,7 +435,7 @@ const point = (lat: number, lon: number, s: Shot) => { const [x, y] = toLonLat(l
  * At every point, in this order: turn the gimbal, zoom, hold still, (focus,) take the photo. `executed` is the form
  * of waylines.wpml: numbered actions, the focus Pilot 2 adds, and the lens written out on the photo.
  */
-function actions(p: Plan, lens: Lens, i: number, executed: boolean) {
+function actions(p: WpPlan, lens: Lens, i: number, executed: boolean) {
   let id = 0
   const act = (func: string, body: string) => `          <wpml:action>
             <wpml:actionId>${executed ? id++ : 0}</wpml:actionId>
@@ -436,36 +444,42 @@ function actions(p: Plan, lens: Lens, i: number, executed: boolean) {
 ${body.split('\n').map((l) => `              ${l}`).join('\n')}
             </wpml:actionActuatorFuncParam>
           </wpml:action>`
-  const wait = p.manualYaw && i === 0
-  const list = [
-    // by hand: turn to the planned heading once, here; the pilot then turns it exactly during the wait
-    ...(wait ? [act('rotateYaw', `<wpml:aircraftHeading>${n(p.heading, 1)}</wpml:aircraftHeading>
-<wpml:aircraftPathMode>${p.heading >= 0 ? 'clockwise' : 'counterClockwise'}</wpml:aircraftPathMode>`)] : []),
-    act('gimbalRotate', `<wpml:gimbalRotateMode>absoluteAngle</wpml:gimbalRotateMode>
+  const wait = p.manualYaw && i === 0, shot = p.shots[i]!
+  const gimbal = (pitch: number) => act('gimbalRotate', `<wpml:gimbalRotateMode>absoluteAngle</wpml:gimbalRotateMode>
 <wpml:gimbalPitchRotateEnable>1</wpml:gimbalPitchRotateEnable>
-<wpml:gimbalPitchRotateAngle>${n(p.gimbalPitch, 1)}</wpml:gimbalPitchRotateAngle>
+<wpml:gimbalPitchRotateAngle>${n(pitch, 1)}</wpml:gimbalPitchRotateAngle>
 <wpml:gimbalRollRotateEnable>0</wpml:gimbalRollRotateEnable>
 <wpml:gimbalRollRotateAngle>0</wpml:gimbalRollRotateAngle>
 <wpml:gimbalYawRotateEnable>0</wpml:gimbalYawRotateEnable>
 <wpml:gimbalYawRotateAngle>0</wpml:gimbalYawRotateAngle>
 <wpml:gimbalRotateTimeEnable>0</wpml:gimbalRotateTimeEnable>
 <wpml:gimbalRotateTime>0</wpml:gimbalRotateTime>
-<wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>`),
-    act('zoom', `<wpml:focalLength>${lens.focal35}</wpml:focalLength>
-<wpml:isUseFocalFactor>0</wpml:isUseFocalFactor>
-<wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>`),
-    act('hover', `<wpml:hoverTime>${n(wait ? MANUAL_WAIT_S : HOVER_S, 1)}</wpml:hoverTime>`),
-    ...(executed ? [act('focus', `<wpml:focusX>0.25</wpml:focusX>
+<wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>`)
+  const hover = (sec: number) => act('hover', `<wpml:hoverTime>${n(sec, 1)}</wpml:hoverTime>`)
+  const focus = () => act('focus', `<wpml:focusX>0.25</wpml:focusX>
 <wpml:focusY>0.25</wpml:focusY>
 <wpml:focusRegionWidth>0.5</wpml:focusRegionWidth>
 <wpml:focusRegionHeight>0.5</wpml:focusRegionHeight>
 <wpml:isPointFocus>0</wpml:isPointFocus>
 <wpml:isInfiniteFocus>0</wpml:isInfiniteFocus>
 <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
-<wpml:isCalibrationFocus>0</wpml:isCalibrationFocus>`)] : []),
-    act('takePhoto', `<wpml:fileSuffix>R${String(p.shots[i]!.row + 1).padStart(2, '0')}P${String(i + 1).padStart(3, '0')}</wpml:fileSuffix>
+<wpml:isCalibrationFocus>0</wpml:isCalibrationFocus>`)
+  const photo = (tag: string) => act('takePhoto', `<wpml:fileSuffix>R${String(shot.row + 1).padStart(2, '0')}P${String(i + 1).padStart(3, '0')}${tag}</wpml:fileSuffix>
 <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
-<wpml:useGlobalPayloadLensIndex>1</wpml:useGlobalPayloadLensIndex>${executed ? `\n<wpml:payloadLensIndex>${IMAGE_FORMAT}</wpml:payloadLensIndex>` : ''}`),
+<wpml:useGlobalPayloadLensIndex>1</wpml:useGlobalPayloadLensIndex>${executed ? `\n<wpml:payloadLensIndex>${IMAGE_FORMAT}</wpml:payloadLensIndex>` : ''}`)
+  const list = [
+    // by hand: turn to the planned heading once, here; the pilot then turns it exactly during the wait
+    ...(wait ? [act('rotateYaw', `<wpml:aircraftHeading>${n(p.heading, 1)}</wpml:aircraftHeading>
+<wpml:aircraftPathMode>${p.heading >= 0 ? 'clockwise' : 'counterClockwise'}</wpml:aircraftPathMode>`)] : []),
+    gimbal(shot.pitch ?? p.gimbalPitch),
+    act('zoom', `<wpml:focalLength>${lens.focal35}</wpml:focalLength>
+<wpml:isUseFocalFactor>0</wpml:isUseFocalFactor>
+<wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>`),
+    hover(wait ? MANUAL_WAIT_S : HOVER_S),
+    ...(executed ? [focus()] : []),
+    photo(''),
+    // the same point again with the gimbal at another pitch: turn, settle, (focus,) photo
+    ...(shot.more ?? []).flatMap((pitch, k) => [gimbal(pitch), hover(HOVER_S), ...(executed ? [focus()] : []), photo(String.fromCharCode(98 + k))]),
   ]
   return `        <wpml:actionGroup>
           <wpml:actionGroupId>${i}</wpml:actionGroupId>
@@ -482,7 +496,7 @@ const HEAD = `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2" xmlns:wpml="http://www.dji.com/wpmz/1.0.6">
   <Document>`
 
-export function waylinesWpml(p: Plan, lens: Lens, lat: number, lon: number): string {
+export function waylinesWpml(p: WpPlan, lens: Lens, lat: number, lon: number): string {
   const marks = p.shots.map((s, i) => `      <Placemark>
 ${point(lat, lon, s)}
         <wpml:index>${i}</wpml:index>
@@ -526,7 +540,7 @@ ${marks}
 `
 }
 
-export function templateKml(p: Plan, lens: Lens, lat: number, lon: number, created: number): string {
+export function templateKml(p: WpPlan, lens: Lens, lat: number, lon: number, created: number): string {
   const marks = p.shots.map((s, i) => `      <Placemark>
 ${point(lat, lon, s)}
         <wpml:index>${i}</wpml:index>
@@ -579,6 +593,11 @@ ${marks}
   </Document>
 </kml>
 `
+}
+
+/** any plan as a .kmz; `lat`, `lon` is where the plan's metres are counted from */
+export function routeKmz(p: WpPlan, lens: Lens, lat: number, lon: number, created = Date.now()): Uint8Array {
+  return zipSync({ 'wpmz/template.kml': strToU8(templateKml(p, lens, lat, lon, created)), 'wpmz/waylines.wpml': strToU8(waylinesWpml(p, lens, lat, lon)) }, { level: 6 })
 }
 
 /** The .kmz: a zip with wpmz/template.kml and wpmz/waylines.wpml, as Pilot 2 packs it. Refuses a blocked plan. */

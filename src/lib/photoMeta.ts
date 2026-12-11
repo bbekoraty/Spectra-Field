@@ -9,6 +9,8 @@ export interface PhotoMeta {
   gimbalYaw: number | null; gimbalPitch: number | null; gimbalRoll: number | null
   flightYaw: number | null
   lrfDistance: number | null; lrfAbsAlt: number | null; lrfOk: boolean
+  /** where the laser hit (the centre of the photo); optional so older callers need not give it */
+  lrfLat?: number | null; lrfLon?: number | null
   /** 50 = RTK fix. A zoom-lens photo can say GpsStatus "RTK" without this flag, so only the flag counts. */
   rtkFlag: number | null
   imageSource: string | null; model: string | null
@@ -27,7 +29,7 @@ export function parseXmp(xmp: string): Omit<PhotoMeta, 'focal35' | 'width' | 'he
     absAlt: d('AbsoluteAltitude'), relAlt: d('RelativeAltitude'),
     gimbalYaw: d('GimbalYawDegree'), gimbalPitch: d('GimbalPitchDegree'), gimbalRoll: d('GimbalRollDegree'),
     flightYaw: d('FlightYawDegree'),
-    lrfDistance: d('LRFTargetDistance'), lrfAbsAlt: d('LRFTargetAbsAlt'), lrfOk: (at('drone-dji:LRFStatus') ?? '').toLowerCase() === 'normal',
+    lrfDistance: d('LRFTargetDistance'), lrfAbsAlt: d('LRFTargetAbsAlt'), lrfLat: d('LRFTargetLat'), lrfLon: d('LRFTargetLon'), lrfOk: (at('drone-dji:LRFStatus') ?? '').toLowerCase() === 'normal',
     rtkFlag: d('RtkFlag'),
     imageSource: at('drone-dji:ImageSource') ?? null, model: at('drone-dji:DroneModel') ?? at('tiff:Model') ?? null,
     takenAt: at('xmp:CreateDate') ?? null,

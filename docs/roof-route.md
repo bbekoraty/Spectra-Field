@@ -142,3 +142,23 @@ and the warnings once more.
 - Travel height (the take-off security height in the file) at least 2 m above the route. The RTH altitude is set in Pilot 2.
 - No export without a laser reading, without a height above take-off, or with corners in the wrong order.
 - Warnings: no RTK fix, photo more than 5° off straight down, photo from another day, more than 150 points.
+
+## Wall route (the same writer, flown up and down a wall)
+
+`src/lib/facadeRoute.ts`, screen "Wall close-up route". Two wide-camera photos taken from one hover, the centre of the
+screen on the wall's top-left and top-right; the laser spot in each file (LRFTargetLat/Lon/AbsAlt) gives the wall's
+line, width, top and the heading that faces it. The order of the two photos does not matter.
+
+Checked on real M4T files (11 Dec 2026, RTK fix, stand points 7–17 m away, aimed up to 45° to the side): the top
+corners agreed within about 0.1 m between stand points; laser spots aimed at the bottom corners fell 1–1.3 m in front
+of the wall (ground, cars). So the bottom is a height above take-off, not an aimed spot.
+
+- Settings: lens, distance to the wall (5–40 m), how far anything sticks out in front of the aimed line, margin
+  (left, right, top), cover down to, lowest flying height, travel height.
+- Fixed: 5 m from whatever sticks out most; no export without an RTK fix in both photos or without the laser; lowest
+  flying height never under 2 m; travel height 2 m above the route; both photos from one take-off.
+- Rows are flown from the top down. Rows under the lowest flying height are photographed from it with the gimbal
+  tilted: one waypoint, several gimbalRotate + takePhoto in its action group. More than 150 points are cut into
+  files (`name 1of2` …).
+- Not tried in flight: the route itself, several photos in one action group, and how the aircraft holds its place
+  close to a wall. The app cannot see trees or wires between take-off and the first point.
