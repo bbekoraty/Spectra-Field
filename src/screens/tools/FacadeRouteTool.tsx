@@ -7,6 +7,7 @@ import { FACADE_DEFAULTS, MAX_MARGIN, MAX_SPOTS, MIN_FLOOR, facadeKmz, planFacad
 import { HOVER_S, LENSES, MIN_CLEARANCE, MIN_TRAVEL_ABOVE } from '../../lib/roofRoute'
 import { compass } from './SunTool'
 import { Stepper } from './RoofRouteTool'
+import { GuideSheet, GuideSteps } from './HelpGuide'
 
 const BLOCK: Record<FBlock, Key> = { 'no-laser': 'frNoLaser', 'no-rel-alt': 'frNoRelAlt', 'no-position': 'frNoPosition', 'no-rtk': 'frNoRtk', 'same-spot': 'frSameSpot', sides: 'frSides', takeoff: 'frTakeoff', clearance: 'frTooClose', travel: 'rrTravelLow', empty: 'frEmpty' }
 const WARN: Record<FWarn, Key> = { 'other-day': 'rrOtherDay', oblique: 'frOblique', uneven: 'frUneven', parts: 'frParts', 'not-wide': 'frNotWide', 'off-wall': 'frOffWall' }
@@ -200,11 +201,7 @@ export function FacadeRouteTool() {
       ))}
     </div>
   )
-  const helpCard = help && (
-    <section className="card helpCard">
-      <ol>{(['frHelp1', 'frHelp2', 'frHelp6', 'frHelp3', 'frHelp4', 'frHelp5'] as Key[]).map((x) => <li key={x}>{t(x)}</li>)}</ol>
-    </section>
-  )
+  const helpCard = help && <GuideSheet which="wall" onClose={() => setHelp(false)} />
   if (!both) {
     return <>
       <div className="banner">{t('frUntested')}</div>
@@ -214,6 +211,7 @@ export function FacadeRouteTool() {
         {slots}
         {error && <div className="err">{error}</div>}
       </section>
+      <GuideSteps which="wall" />
       {helpCard}
     </>
   }

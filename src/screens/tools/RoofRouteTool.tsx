@@ -1,4 +1,5 @@
 import { Compass, Eye, HelpCircle, ImagePlus, Maximize, Minus, Plus, RotateCcw, ScanLine, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
+import { GuideSheet, GuideSteps } from './HelpGuide'
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import { useLang, useT, type Key } from '../../lib/i18n'
 import { addRoute, fileName, saveToDevice } from '../../lib/library'
@@ -198,11 +199,7 @@ export function RoofRouteTool() {
   }
 
   const input = <input type="file" accept="image/jpeg" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void pick(f); e.target.value = '' }} />
-  const helpCard = help && (
-    <section className="card helpCard">
-      <ol>{(['rrHelp1', 'rrHelp2', 'rrHelp6', 'rrHelp8', 'rrHelp3', 'rrHelp7', 'rrHelp4', 'rrHelp5'] as Key[]).map((x) => <li key={x}>{t(x)}</li>)}</ol>
-    </section>
-  )
+  const helpCard = help && <GuideSheet which="roof" onClose={() => setHelp(false)} />
   if (!photo || !meta) {
     return <>
       <div className="banner">{t('rrUntested')}</div>
@@ -214,6 +211,7 @@ export function RoofRouteTool() {
           <button className="help" aria-label={t('rrHow')} aria-expanded={help} onClick={() => setHelp(!help)}><HelpCircle size={18} /></button>
         </div>
       </div>
+      <GuideSteps which="roof" />
       {helpCard}
     </>
   }

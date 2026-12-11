@@ -425,6 +425,14 @@ html.typing { overflow: hidden; }
 .pill.ink { background: var(--ink); color: #fff; }
 .stepper .rbtn { width: 40px; height: 40px; }
 .stepper .pill { min-width: 68px; justify-content: center; text-align: center; }
+.guide { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+.guideStep { display: grid; grid-template-rows: auto 1fr; background: var(--s1); border-radius: 22px; box-shadow: var(--sh1); overflow: hidden; }
+.guideArt { position: relative; background: var(--s2); }
+.guideArt svg { display: block; width: 100%; height: auto; }
+.guideNo { flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--ink); color: #fff; font-size: 12px; font-weight: 600; display: grid; place-items: center; margin-top: -1px; }
+.guideStep p { display: flex; gap: 9px; margin: 0; padding: 10px 14px 13px; font-size: 13.5px; line-height: 1.4; color: var(--text); }
+.guideBody { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 14px calc(var(--bottom, 0px) + 18px); }
+.guideNotes { margin: 14px 0 0; padding-left: 20px; display: grid; gap: 6px; font-size: 13px; color: var(--text-2); }
 .helpCard ol { margin: 0; padding-left: 20px; display: grid; gap: 8px; font-size: 13.5px; color: var(--text-2); }
 .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .card > * { min-width: 0; }
