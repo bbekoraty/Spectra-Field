@@ -131,6 +131,48 @@ const RoofCourses = () => <Art>
   <rect x={40} y={64} width={74} height={52} fill="rgba(242,136,75,.18)" stroke={ORANGE} strokeWidth={2} />
   <Dim x0={150} y0={46} x1={150} y1={68} text="32–34 cm" />
 </Art>
+const RoofFaces = () => <Art>
+  <rect x={20} y={10} width={200} height={130} rx={6} fill={SOFT} />
+  <path d="M44 120H196L162 75H78Z" fill="rgba(79,91,255,.14)" stroke={ACC} strokeWidth={2} strokeLinejoin="round" />
+  <path d="M78 75H162L196 30H44Z" fill="rgba(79,91,255,.08)" stroke={ACC} strokeWidth={2} strokeDasharray="5 4" strokeLinejoin="round" />
+  <circle cx={120} cy={100} r={11} fill={INK} /><text x={120} y={104} textAnchor="middle" fontSize={11} fontWeight={600} fill="#fff">1</text>
+  <circle cx={120} cy={52} r={11} fill={INK} /><text x={120} y={56} textAnchor="middle" fontSize={11} fontWeight={600} fill="#fff">2</text>
+  <rect x={176} y={86} width={30} height={22} rx={11} fill={INK} /><path d="M191 91v12M185 97h12" stroke="#fff" strokeWidth={2} strokeLinecap="round" />
+</Art>
+const Battery = ({ x, y, level }: { x: number; y: number; level: number }) => <g>
+  <rect x={x} y={y} width={34} height={18} rx={4} fill="none" stroke={INK} strokeWidth={2} /><rect x={x + 34} y={y + 5} width={4} height={8} rx={1} fill={INK} />
+  <rect x={x + 3} y={y + 3} width={28 * level} height={12} rx={2} fill={level > 0.3 ? OK : RED} />
+</g>
+const Batteries = () => <Art>
+  {[0, 1, 2].map((n) => <g key={n}>
+    <rect x={22 + n * 70} y={38} width={56} height={44} rx={8} fill={SOFT} stroke={INK} strokeWidth={2} />
+    <text x={50 + n * 70} y={65} textAnchor="middle" fontSize={11} fontWeight={600} fill={INK}>KMZ {n + 1}</text>
+    <Battery x={33 + n * 70} y={98} level={1} />
+  </g>)}
+  <text x={120} y={136} textAnchor="middle" {...label}>≤ 150 · 1 battery</text>
+</Art>
+/* ---- after the flight ---- */
+const CheckRoute = () => <Art>
+  <path d="M70 22h70l30 30v76H70Z" fill={SOFT} stroke={INK} strokeWidth={2} strokeLinejoin="round" />
+  <path d="M140 22v30h30" fill="none" stroke={INK} strokeWidth={2} strokeLinejoin="round" />
+  <text x={120} y={98} textAnchor="middle" fontSize={14} fontWeight={700} fill={INK}>KMZ</text>
+  <path d="M86 70h30l8-8M124 70h24" stroke={ACC} strokeWidth={2} fill="none" strokeLinecap="round" />
+</Art>
+const CheckPhotos = () => <Art>
+  {[2, 1, 0].map((n) => <rect key={n} x={58 + n * 14} y={30 + n * 12} width={96} height={72} rx={6} fill={n ? SOFT : '#fff'} stroke={INK} strokeWidth={2} />)}
+  <path d="M66 126l26-30 18 18 14-12 22 24Z" fill="none" />
+  <text x={106} y={84} textAnchor="middle" fontSize={11} fontWeight={600} fill={INK}>SD · JPG</text>
+</Art>
+const CheckDots = () => <Art>
+  {Array.from({ length: 24 }, (_, i) => { const c = i % 6, r = Math.floor(i / 6), col = i === 9 ? RED : i === 14 ? ORANGE : i === 20 ? '#e0b100' : '#9aa09d'
+    return <circle key={i} cx={50 + c * 28} cy={30 + r * 28} r={8} fill={col} /> })}
+</Art>
+const CheckRetake = () => <Art>
+  {Array.from({ length: 24 }, (_, i) => { const c = i % 6, r = Math.floor(i / 6); return <circle key={i} cx={50 + c * 28} cy={30 + r * 28} r={6} fill="#9aa09d" opacity={0.3} /> })}
+  <path d="M120 58L106 86L162 114" fill="none" stroke={ORANGE} strokeWidth={2} strokeDasharray="5 3" />
+  {[[120, 58, RED], [106, 86, ORANGE]].map(([x, y, c]) => <circle key={String(x)} cx={x as number} cy={y as number} r={8} fill={c as string} stroke="#fff" strokeWidth={1.5} />)}
+  <circle cx={162} cy={114} r={8} fill="#e0b100" stroke="#fff" strokeWidth={1.5} />
+</Art>
 /* ---- both ---- */
 const Flow = () => <Art>
   {[['Preview', 22], ['KMZ', 94], ['Pilot 2', 166]].map(([text, x]) => <g key={text}>
@@ -142,16 +184,19 @@ const Flow = () => <Art>
   <path d="M176 132h32" stroke={INK} strokeWidth={3} strokeLinecap="round" />
 </Art>
 
-export type Guide = 'wall' | 'roof'
+export type Guide = 'wall' | 'roof' | 'check'
 function steps(which: Guide, t: (k: Key) => string): Array<{ art: ReactNode; text: Key }> {
+  if (which === 'check') return [
+    { art: <CheckRoute />, text: 'hc1' }, { art: <CheckPhotos />, text: 'hc2' }, { art: <CheckDots />, text: 'hc3' }, { art: <CheckRetake />, text: 'hc4' },
+  ]
   return which === 'wall'
     ? [
         { art: <WallStand />, text: 'hw1' }, { art: <WallAim />, text: 'hw2' }, { art: <WallGable />, text: 'hw3' }, { art: <WallMargin />, text: 'hw4' },
-        { art: <WallDistance />, text: 'hw5' }, { art: <WallLow />, text: 'hw6' }, { art: <Flow />, text: 'hw7' },
+        { art: <WallDistance />, text: 'hw5' }, { art: <WallLow />, text: 'hw6' }, { art: <Batteries />, text: 'hr9' }, { art: <Flow />, text: 'hw7' },
       ]
     : [
         { art: <RoofPhoto />, text: 'hr1' }, { art: <RoofCorners eave={t('hEave')} ridge={t('hRidge')} />, text: 'hr2' }, { art: <RoofDistance />, text: 'hr3' },
-        { art: <RoofPitch off={t('rrOff')} on={t('rrOn')} />, text: 'hr4' }, { art: <RoofLock />, text: 'hr5' }, { art: <RoofCourses />, text: 'hr6' }, { art: <Flow />, text: 'hr7' },
+        { art: <RoofPitch off={t('rrOff')} on={t('rrOn')} />, text: 'hr4' }, { art: <RoofLock />, text: 'hr5' }, { art: <RoofCourses />, text: 'hr6' }, { art: <RoofFaces />, text: 'hr8' }, { art: <Batteries />, text: 'hr9' }, { art: <Flow />, text: 'hr7' },
       ]
 }
 

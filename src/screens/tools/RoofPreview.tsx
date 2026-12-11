@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Download, Pause, Play, X as Close } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useLang, useT, type Key } from '../../lib/i18n'
-import { HOVER_S, LENSES, MANUAL_WAIT_S, toPhoto, type Camera, type Plan, type Settings, type Warn } from '../../lib/roofRoute'
+import { HOVER_S, LENSES, MANUAL_WAIT_S, toPhoto, type Camera, type RoofRoute, type Settings, type Warn } from '../../lib/roofRoute'
 import { compass } from './SunTool'
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
@@ -10,21 +10,27 @@ const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, 
  * The flight, looked at before the file is written: from above on the overview photo, and from the side along the
  * slope with every height to scale. Step through the points or let it play; the route is exported from here only.
  */
-export function RoofPreview({ plan, cam, s, photo, size, warns, busy, saved, error, onExport, onClose }: {
-  plan: Plan; cam: Camera; s: Settings; photo: string; size: [number, number]; warns: Array<[Warn, Key]>
+export function RoofPreview({ route, cam, s, photo, size, warns, busy, saved, error, onExport, onClose }: {
+  route: RoofRoute; cam: Camera; s: Settings; photo: string; size: [number, number]; warns: Array<[Warn, Key]>
   busy: boolean; saved: string | null; error: string | null; onExport(): void; onClose(): void
 }) {
   const t = useT()
   const th = useLang() === 'th'
   const [i, setI] = useState(0)
   const [play, setPlay] = useState(false)
-  const N = plan.shots.length
+  // the photos in flying order, face after face; the climbs between faces are drawn but not stepped through
+  const steps = route.shots.map((x, n) => ({ x, n })).filter(({ x }) => !x.transit)
+  const N = steps.length
+  const stepOf = new Map(steps.map(({ x }, n) => [`${x.face}:${x.shot}`, n]))
   useEffect(() => {
     if (!play) return
     const id = setInterval(() => setI((x) => { if (x >= N - 1) { setPlay(false); return x } return x + 1 }), 550)
     return () => clearInterval(id)
   }, [play, N])
-  const cur = plan.shots[Math.min(i, N - 1)]!
+  const step = steps[Math.min(i, N - 1)]!
+  const plan = route.faces[step.x.face]!, cur = plan.shots[step.x.shot]!
+  const many = route.faces.length > 1
+  const part = route.parts.findIndex(([a, b]) => step.n >= a && step.n < b)
   const lens = LENSES.find((l) => l.key === s.lens)!
   const [W, H] = size, k = W / 400
   const P = (g: [number, number, number?]) => toPhoto(cam, g as [number, number, number]).map((v) => v.toFixed(0)).join(' ')
@@ -50,12 +56,20 @@ export function RoofPreview({ plan, cam, s, photo, size, warns, busy, saved, err
         <section className="stage photoStage previewPhoto">
           <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={t('rrFromAbove')}>
             <image href={photo} width={W} height={H} />
-            {plan.courses.map((c, n) => <path key={`c${n}`} d={`M${P(c[0])}L${P(c[1])}`} stroke="#ffd60a" strokeOpacity={0.8} strokeWidth={1 * k} strokeDasharray={`${4 * k} ${3 * k}`} />)}
-            <path d={`M${plan.face.map(P).join('L')}Z`} fill="none" stroke="#4f5bff" strokeWidth={1.6 * k} strokeDasharray={`${6 * k} ${4 * k}`} />
-            {plan.shots.map((x, n) => <path key={n} d={`M${x.frame.map(P).join('L')}Z`} fill={n < i ? 'rgba(242,136,75,.22)' : 'rgba(255,255,255,.06)'} stroke="#fff" strokeOpacity={n === i ? 0 : 0.8} strokeWidth={1 * k} />)}
-            <path d={`M${plan.shots.map((x) => P(x.target)).join('L')}`} fill="none" stroke="#fff" strokeOpacity={0.55} strokeWidth={1.4 * k} strokeLinejoin="round" />
-            {i > 0 && <path d={`M${plan.shots.slice(0, i + 1).map((x) => P(x.target)).join('L')}`} fill="none" stroke="#f2884b" strokeWidth={2.2 * k} strokeLinejoin="round" />}
-            {plan.shots.map((x, n) => { const [px, py] = toPhoto(cam, x.target); return <circle key={n} cx={px} cy={py} r={3.2 * k} fill={n <= i ? '#f2884b' : '#fff'} /> })}
+            {route.faces.map((f, fi) => <g key={fi} opacity={fi === step.x.face ? 1 : 0.7}>
+              {f.courses.map((c, n) => <path key={`c${n}`} d={`M${P(c[0])}L${P(c[1])}`} stroke="#ffd60a" strokeOpacity={0.8} strokeWidth={1 * k} strokeDasharray={`${4 * k} ${3 * k}`} />)}
+              <path d={`M${f.face.map(P).join('L')}Z`} fill="none" stroke="#4f5bff" strokeWidth={1.6 * k} strokeDasharray={`${6 * k} ${4 * k}`} />
+              {f.shots.map((x, n) => { const g = stepOf.get(`${fi}:${n}`)!; return <path key={n} d={`M${x.frame.map(P).join('L')}Z`} fill={g < i ? 'rgba(242,136,75,.22)' : 'rgba(255,255,255,.06)'} stroke="#fff" strokeOpacity={g === i ? 0 : 0.8} strokeWidth={1 * k} /> })}
+              <path d={`M${f.shots.map((x) => P(x.target)).join('L')}`} fill="none" stroke="#fff" strokeOpacity={0.55} strokeWidth={1.4 * k} strokeLinejoin="round" />
+              {f.shots.map((x, n) => { const g = stepOf.get(`${fi}:${n}`)!, [px, py] = toPhoto(cam, x.target); return <circle key={n} cx={px} cy={py} r={3.2 * k} fill={g <= i ? '#f2884b' : '#fff'} /> })}
+              {many && f.shots.length > 0 && (() => { const c = f.face.reduce((a, q) => [a[0] + q[0] / 4, a[1] + q[1] / 4, a[2] + q[2] / 4], [0, 0, 0]); const [px, py] = toPhoto(cam, c as [number, number, number]); return <g><circle cx={px} cy={py} r={13 * k} fill="#4f5bff" stroke="#fff" strokeWidth={1.6 * k} /><text x={px} y={py + 4.5 * k} textAnchor="middle" fontSize={12 * k} fontWeight={600} fill="#fff">{fi + 1}</text></g> })()}
+            </g>)}
+            {/* from one face to the next: up to the travel height, across, down */}
+            {route.faces.slice(1).map((f, n) => { const a = route.faces.slice(0, n + 1).reverse().find((x) => x.shots.length)?.shots.at(-1), b = f.shots[0]; return a && b ? <path key={n} d={`M${P(a.target)}L${P(b.target)}`} stroke="#8088ff" strokeWidth={1.6 * k} strokeDasharray={`${3 * k} ${4 * k}`} fill="none" /> : null })}
+            {i > 0 && (() => { const done = steps.slice(0, i + 1); const runs: string[] = []; let run: string[] = [], face = -1
+              for (const { x } of done) { if (x.face !== face && run.length) { runs.push(run.join('L')); run = [] } face = x.face; run.push(P(route.faces[x.face]!.shots[x.shot]!.target)) }
+              runs.push(run.join('L'))
+              return runs.map((r, n) => <path key={n} d={`M${r}`} fill="none" stroke="#f2884b" strokeWidth={2.2 * k} strokeLinejoin="round" />) })()}
             <path d={`M${cur.frame.map(P).join('L')}Z`} fill="rgba(242,136,75,.28)" stroke="#f2884b" strokeWidth={2.4 * k} />
             {(() => { const [px, py] = toPhoto(cam, cur.target); return <g><circle cx={px} cy={py} r={10 * k} fill="#171918" stroke="#fff" strokeWidth={1.6 * k} /><text x={px} y={py + 3.6 * k} textAnchor="middle" fontSize={9.5 * k} fontWeight={600} fill="#fff">{i + 1}</text></g> })()}
           </svg>
@@ -86,13 +100,14 @@ export function RoofPreview({ plan, cam, s, photo, size, warns, busy, saved, err
             <div className="heroTop"><span className="pill ink">{t('rrFromSide')}</span></div>
           </section>
           <section className="card previewInfo">
-            <div className="bigNum"><b className="mono">{i + 1}</b><span>/ {N} · {t('rrRow')} {cur.row + 1}/{plan.rows} · ≈ {mmss(plan.seconds)}</span></div>
-            <div className="kv"><span>{t('rrHeight')}</span><b>{cur.height.toFixed(1)} m{plan.height - plan.heightMin > 0.05 ? ` (${plan.heightMin.toFixed(1)}–${plan.height.toFixed(1)})` : ''}</b></div>
+            <div className="bigNum"><b className="mono">{i + 1}</b><span>/ {N} · {many ? `${t('rrFace')} ${step.x.face + 1}/${route.faces.length} · ` : ''}{t('rrRow')} {cur.row + 1}/{plan.rows} · ≈ {mmss(route.seconds)}</span></div>
+            {route.parts.length > 1 && <div className="kv"><span>{t('rrFile')}</span><b>{part + 1}/{route.parts.length} · ≈ {mmss(route.partSeconds[part] ?? 0)}</b></div>}
+            <div className="kv"><span>{t('rrHeight')}</span><b>{cur.height.toFixed(1)} m{route.height - route.heightMin > 0.05 ? ` (${route.heightMin.toFixed(1)}–${route.height.toFixed(1)})` : ''}</b></div>
             <div className="kv"><span>{t('rrDistance')}</span><b>{s.distance.toFixed(1)} m · {t('rrNearest')} {plan.clearance.toFixed(1)} m</b></div>
             <div className="kv"><span>{t('rrHeading')}</span><b>{plan.heading.toFixed(0)}° {compass(plan.heading, th)} · gimbal {plan.gimbalPitch.toFixed(0)}°</b></div>
             {plan.tiles && <div className="kv"><span>{t('rrCourses')}</span><b>{plan.tiles.whole}/{plan.tiles.courses}{plan.tiles.whole === plan.tiles.courses ? ' ✓' : ''}</b></div>}
             {plan.lockTurn != null && <div className="kv"><span>{t('rrLock')}</span><b>{plan.lockTurn >= 0 ? '+' : ''}{plan.lockTurn.toFixed(1)}°</b></div>}
-            {s.manualYaw && <div className="banner">{t('rrManualNote').replace('{s}', String(MANUAL_WAIT_S))}</div>}
+            {route.manualYaw && <div className="banner">{t('rrManualNote').replace('{s}', String(MANUAL_WAIT_S))}</div>}
             {Math.abs(s.trim) >= 0.05 && <div className="kv"><span>{t('rrTrim')}</span><b>{s.trim > 0 ? '+' : ''}{s.trim.toFixed(1)}°</b></div>}
             <div className="kv"><span>{t('rrAtPoint')}</span><b>{lens.focal35} mm ({(lens.focal35 / 24).toFixed(lens.focal35 % 24 ? 1 : 0)}x) · {HOVER_S} s · {plan.mmPerPx.toFixed(2)} mm/px</b></div>
             {warns.map(([w, key]) => <div key={w} className="banner">{t(key)}</div>)}

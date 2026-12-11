@@ -1,10 +1,10 @@
-import { Compass, Eye, HelpCircle, ImagePlus, Maximize, Minus, Plus, RotateCcw, ScanLine, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
+import { BatteryMedium, Compass, Eye, HelpCircle, ImagePlus, Maximize, Minus, Plus, RotateCcw, ScanLine, Trash2, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
 import { GuideSheet, GuideSteps } from './HelpGuide'
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import { useLang, useT, type Key } from '../../lib/i18n'
 import { addRoute, fileName, saveToDevice } from '../../lib/library'
 import { readPhotoMeta, type PhotoMeta } from '../../lib/photoMeta'
-import { DEFAULTS, MANUAL_WAIT_S, MAX_PITCH, MAX_TRIM, MIN_CLEARANCE, MIN_TRAVEL_ABOVE, cameraOf, photoHeading, planRoof, roofKmz, roofLevel, toPhoto, type Block, type Px, type Settings, type Warn } from '../../lib/roofRoute'
+import { BATTERY_ALLOW, BATTERY_DEFAULT, BATTERY_MAX, BATTERY_MIN, DEFAULTS, MANUAL_WAIT_S, MAX_FACES, MAX_PITCH, MAX_TRIM, MIN_CLEARANCE, MIN_TRAVEL_ABOVE, cameraOf, photoHeading, planRoofs, roofLevel, roofRouteKmz, toPhoto, type Block, type Px, type Settings, type Warn } from '../../lib/roofRoute'
 import { combine, photoAngle } from '../../lib/tileAngle'
 import { fmtDate } from '../../lib/geo'
 import { compass } from './SunTool'
@@ -38,7 +38,11 @@ export function RoofRouteTool() {
   const th = useLang() === 'th'
   const [photo, setPhoto] = useState<{ url: string; name: string; meta: PhotoMeta } | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [corners, setCorners] = useState<Px[]>([])
+  // the roof's faces, each four corners on the overview photo; the one being marked is `active`
+  const [faces, setFaces] = useState<Px[][]>([[]])
+  const [active, setActive] = useState(0)
+  const corners = faces[active] ?? []
+  const setCorners = (next: Px[] | ((c: Px[]) => Px[])) => setFaces((fs) => fs.map((c, i) => (i === active ? (typeof next === 'function' ? next(c) : next) : c)))
   const [s, setS] = useState<Settings>(DEFAULTS)
   const [name, setName] = useState('')
   const [help, setHelp] = useState(false)
@@ -61,20 +65,24 @@ export function RoofRouteTool() {
       const meta = await readPhotoMeta(file)
       if (!meta.width || !meta.height) throw new Error('size')
       setPhoto({ url: URL.createObjectURL(file), name: file.name, meta })
-      setCorners([]); setS(DEFAULTS); setVb(null); setMeasured(null); setRef(null)
+      setFaces([[]]); setActive(0); setS(DEFAULTS); setVb(null); setMeasured(null); setRef(null)
       setName(`Roof ${file.name.replace(/\.[^.]+$/, '').replace(/^DJI_/, '').slice(0, 14)}`)
     } catch { setError(t('rrNotDji')) }
   }
 
   const meta = photo?.meta
   const cam = useMemo(() => (meta ? cameraOf(meta) : null), [meta])
-  const plan = useMemo(() => (meta ? planRoof(meta, corners, s) : null), [meta, corners, s])
+  const route = useMemo(() => (meta ? planRoofs(meta, faces, s) : null), [meta, faces, s])
+  const plan = route?.faces[active] ?? null
+  const many = faces.length > 1
   const level = meta ? roofLevel(meta) : null
   const head = meta ? photoHeading(meta) : null
   const W = meta?.width ?? 4, H = meta?.height ?? 3
   const view = vb ?? { x: 0, y: 0, w: W, h: H }
   const k = view.w / 400      // k: one "screen" unit on the photo, at the zoom shown
-  const ready = Boolean(plan && corners.length === 4 && !plan.blocks.length && plan.shots.length)
+  const ready = Boolean(route && faces.every((c) => c.length === 4) && !route.blocks.length && route.photos)
+  const addFace = () => { setSaved(null); setFaces((fs) => [...fs, []]); setActive(faces.length) }
+  const removeFace = () => { setSaved(null); setFaces((fs) => (fs.length > 1 ? fs.filter((_, i) => i !== active) : [[]])); setActive(Math.max(0, active - 1)) }
   const set = (p: Partial<Settings>) => { setSaved(null); setS((x) => ({ ...x, ...p })) }
 
   // ---- zoom and pan on the photo: one finger marks or drags a corner (or pans when zoomed in), two fingers zoom ----
@@ -188,13 +196,18 @@ export function RoofRouteTool() {
   }
 
   const send = async () => {
-    if (!plan || !meta || !ready) return
+    if (!route || !meta || !ready) return
     setBusy(true); setError(null)
     try {
-      const title = name.trim() || 'Roof route'
-      const file = new File([roofKmz(plan, s, meta) as BlobPart], fileName(title, 'kmz'), { type: 'application/vnd.google-earth.kmz' })
-      await addRoute(file, title)
-      setSaved(await saveToDevice(file.name, file))
+      const title = name.trim() || 'Roof route', files = roofRouteKmz(route, s, meta)
+      let last = ''
+      for (let n = 0; n < files.length; n++) {
+        const part = files.length > 1 ? `${title} ${n + 1}of${files.length}` : title
+        const file = new File([files[n] as BlobPart], fileName(part, 'kmz'), { type: 'application/vnd.google-earth.kmz' })
+        await addRoute(file, part)
+        last = await saveToDevice(file.name, file)
+      }
+      setSaved(files.length > 1 ? `${last} (${files.length})` : last)
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
 
@@ -221,6 +234,13 @@ export function RoofRouteTool() {
         <section className="stage hero photoStage">
           <svg ref={svg} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} preserveAspectRatio="xMidYMid meet" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onWheel={wheel} role="img" aria-label={photo.name}>
             <image href={photo.url} width={W} height={H} />
+            {cam && route && faces.map((c, fi) => fi === active || c.length < 2 ? null : (
+              <g key={`f${fi}`} pointerEvents="none" opacity={0.6}>
+                {route.faces[fi]!.shots.map((x, n) => <path key={n} d={`M${x.frame.map((q) => toPhoto(cam, q).map((v) => v.toFixed(0)).join(' ')).join('L')}Z`} fill="rgba(255,255,255,.08)" stroke="#fff" strokeWidth={0.8 * k} />)}
+                <path d={`M${c.map((q) => q.join(' ')).join('L')}${c.length === 4 ? 'Z' : ''}`} fill="none" stroke="#8088ff" strokeWidth={2 * k} strokeDasharray={`${6 * k} ${4 * k}`} />
+                {(() => { const [px, py] = [c.reduce((a, q) => a + q[0], 0) / c.length, c.reduce((a, q) => a + q[1], 0) / c.length]; return <g><circle cx={px} cy={py} r={14 * k} fill="#171918" stroke="#fff" strokeWidth={1.6 * k} /><text x={px} y={py + 4.5 * k} textAnchor="middle" fontSize={12 * k} fontWeight={600} fill="#fff">{fi + 1}</text></g> })()}
+              </g>
+            ))}
             {cam && plan && plan.courses.map((c, i) => { const a = toPhoto(cam, c[0]), b = toPhoto(cam, c[1]); return <path key={`c${i}`} d={`M${a[0]} ${a[1]}L${b[0]} ${b[1]}`} stroke="#ffd60a" strokeOpacity={0.85} strokeWidth={1 * k} strokeDasharray={`${4 * k} ${3 * k}`} pointerEvents="none" /> })}
             {cam && plan && plan.shots.length > 0 && <g pointerEvents="none">
               {plan.shots.map((x, i) => <path key={i} d={`M${x.frame.map((c) => toPhoto(cam, c).map((v) => v.toFixed(0)).join(' ')).join('L')}Z`} fill="rgba(255,255,255,.10)" stroke="#fff" strokeWidth={1.2 * k} />)}
@@ -242,7 +262,7 @@ export function RoofRouteTool() {
             ))}
           </svg>
           <div className="heroTop">
-            <span className="pill ink">{corners.length < 4 ? `${corners.length + 1}/4 · ${t(CORNER[corners.length]!)}` : `${plan?.shots.length ?? 0} ${t('rrShots')}`}</span>
+            <span className="pill ink">{many ? `${t('rrFace')} ${active + 1} · ` : ''}{corners.length < 4 ? `${corners.length + 1}/4 · ${t(CORNER[corners.length]!)}` : `${(many ? route?.photos : plan?.shots.length) ?? 0} ${t('rrShots')}`}</span>
             <span className="grow" />
             <button className="rbtn" aria-label={t('undo')} disabled={!corners.length} onClick={() => { setSaved(null); setCorners(corners.slice(0, -1)) }}><Undo2 size={18} /></button>
             <button className="rbtn" aria-label={t('clear')} disabled={!corners.length} onClick={() => { setSaved(null); setCorners([]) }}><RotateCcw size={18} /></button>
@@ -257,8 +277,22 @@ export function RoofRouteTool() {
       </div>
       <div className="pane">
         <div className="banner">{t('rrUntested')}</div>
-        {plan?.blocks.filter((b) => corners.length === 4 || (b !== 'corners' && b !== 'empty')).map((b) => <div key={b} className="banner err">{t(BLOCK[b])}</div>)}
-        {plan?.warns.map((w) => <div key={w} className="banner">{t(WARN[w])}</div>)}
+        {route?.faces.flatMap((f, fi) => {
+          const pre = many ? `${t('rrFace')} ${fi + 1} · ` : ''
+          if (faces[fi]!.length < 4) return fi === active ? [] : [<div key={`o${fi}`} className="banner err">{pre}{t('rrFaceOpen')}</div>]
+          return f.blocks.map((b) => <div key={`${fi}${b}`} className="banner err">{pre}{t(BLOCK[b])}</div>)
+        })}
+        {route?.warns.map((w) => <div key={w} className="banner">{t(WARN[w])}</div>)}
+        <section className="card">
+          <div className="row">
+            <span className="muted grow">{t('rrFaces')}</span>
+            <div className="chips small" role="tablist" aria-label={t('rrFaces')}>
+              {faces.map((c, fi) => <button key={fi} role="tab" className="chip" aria-selected={fi === active} onClick={() => setActive(fi)}>{fi + 1}{c.length < 4 ? ` · ${c.length}/4` : ''}</button>)}
+              <button className="chip" aria-label={t('rrAddFace')} disabled={faces.length >= MAX_FACES || corners.length < 4} onClick={addFace}><Plus size={16} /></button>
+            </div>
+            {many && <button className="rbtn" aria-label={t('rrRemoveFace')} onClick={removeFace}><Trash2 size={17} /></button>}
+          </div>
+        </section>
         <section className="card">
           <div className="row"><span className="grow t ellipsis">{photo.name}</span>
             <label className="btn sm">{t('rrChange')}{input}</label>
@@ -313,14 +347,14 @@ export function RoofRouteTool() {
           {ref && typeof ref === 'object' && s.lock != null && plan && plan.lockTurn != null && (
             <div className="banner ok">{t('rrLocked')} {plan.heading.toFixed(1)}° ({plan.lockTurn >= 0 ? '+' : ''}{plan.lockTurn.toFixed(1)}° {t('rrFromCorners')}) · {t('rrPhotoFaced')} {ref.yaw.toFixed(1)}° {ref.angle >= 0 ? '+' : '−'} {Math.abs(ref.angle).toFixed(1)}°</div>
           )}
-          <div className="row">
+          {!many && <div className="row">
             <span className="muted grow">{t('rrManual')}</span>
             <div className="seg small" role="group" aria-label={t('rrManual')}>
               <button aria-pressed={!s.manualYaw} onClick={() => set({ manualYaw: false })}>{t('rrOff')}</button>
               <button aria-pressed={s.manualYaw} onClick={() => set({ manualYaw: true })}>{t('rrOn')}</button>
             </div>
-          </div>
-          {s.manualYaw && <div className="banner">{t('rrManualNote').replace('{s}', String(MANUAL_WAIT_S))}</div>}
+          </div>}
+          {s.manualYaw && !many && <div className="banner">{t('rrManualNote').replace('{s}', String(MANUAL_WAIT_S))}</div>}
           <Stepper label={t('rrTrim')} value={s.trim} unit="°" step={0.1} min={-MAX_TRIM} max={MAX_TRIM} digits={1} onChange={(v) => set({ trim: Math.round(v * 10) / 10 })} />
           <div className="row">
             <label className="btn sm grow"><ScanLine size={17} /> {t('rrMeasure')}
@@ -336,15 +370,35 @@ export function RoofRouteTool() {
               {Math.abs(measured.angle) >= 0.1 && <button className="btn sm" onClick={() => { set({ trim: Math.round(Math.max(-MAX_TRIM, Math.min(MAX_TRIM, s.trim + measured.angle)) * 10) / 10 }); setMeasured(null) }}>{t('rrApplyTrim')} {s.trim + measured.angle >= 0 ? '+' : ''}{(s.trim + measured.angle).toFixed(1)}°</button>}
             </div>
           )}
-          {plan && <Stepper label={t('rrTravel')} value={plan.travel} unit="m" step={1} min={Math.ceil(plan.height + MIN_TRAVEL_ABOVE)} max={120} onChange={(v) => set({ travel: v })} />}
+          {route && <Stepper label={t('rrTravel')} value={route.travel} unit="m" step={1} min={Math.ceil(route.height + MIN_TRAVEL_ABOVE)} max={120} onChange={(v) => set({ travel: v })} />}
+          <div className="row">
+            <span className="muted grow"><BatteryMedium size={16} style={{ verticalAlign: '-3px' }} /> {t('rrBattery')}</span>
+            <div className="seg small" role="group" aria-label={t('rrBattery')}>
+              <button aria-pressed={s.battery == null} onClick={() => set({ battery: null })}>{t('rrOff')}</button>
+              <button aria-pressed={s.battery != null} onClick={() => { if (s.battery == null) set({ battery: BATTERY_DEFAULT }) }}>{t('rrOn')}</button>
+            </div>
+          </div>
+          {s.battery != null && <>
+            <Stepper label={t('rrBatteryMin')} value={s.battery} unit="min" step={1} min={BATTERY_MIN} max={BATTERY_MAX} onChange={(v) => set({ battery: v })} />
+            <div className="muted">{t('rrBatteryNote').replace('{m}', String(BATTERY_ALLOW / 60))}</div>
+          </>}
         </section>
+        {route && many && route.photos > 0 && (
+          <section className="card">
+            <div className="bigNum"><b className="spec">{route.photos}</b><span>{t('rrShots')} · {faces.length} {t('rrFacesN')} · ≈ {mmss(route.seconds)}</span></div>
+            {route.parts.length > 1 && <div className="kv"><span>{t('rrFiles')}</span><b>{route.parts.length} · {route.partSeconds.map(mmss).join(' / ')}</b></div>}
+            <div className="kv"><span>{t('rrHeight')}</span><b>{route.heightMin.toFixed(1)}–{route.height.toFixed(1)} m · {t('rrTravel')} {route.travel.toFixed(0)} m</b></div>
+          </section>
+        )}
         {plan && corners.length === 4 && plan.shots.length > 0 && (
           <section className="card">
-            <div className="bigNum"><b className="spec">{plan.shots.length}</b><span>{t('rrShots')} · {plan.rows} × {plan.cols} · ≈ {mmss(plan.seconds)}</span></div>
+            {many && <div className="t">{t('rrFace')} {active + 1}</div>}
+            <div className="bigNum"><b className="spec">{plan.shots.length}</b><span>{t('rrShots')} · {plan.rows} × {plan.cols}{many ? '' : ` · ≈ ${mmss(route!.seconds)}`}</span></div>
+            {!many && route!.parts.length > 1 && <div className="kv"><span>{t('rrFiles')}</span><b>{route!.parts.length} · {route!.partSeconds.map(mmss).join(' / ')}</b></div>}
             <div className="kv"><span>{t('frameSize')}</span><b>{plan.frame[0].toFixed(1)} × {plan.frame[1].toFixed(1)} m · {plan.mmPerPx.toFixed(2)} mm/px</b></div>
             {plan.tiles && <div className="kv"><span>{t('rrCourses')}</span><b>{plan.tiles.whole}/{plan.tiles.courses} {plan.tiles.whole === plan.tiles.courses ? '✓' : ''} · {t('rrRowStep')} {Math.round(plan.tiles.step / s.tiles!.spacing)}</b></div>}
             <div className="kv"><span>{t('rrClearance')}</span><b>{plan.clearance.toFixed(1)} m</b></div>
-            <div className="kv"><span>{t('rrHeight')}</span><b>{plan.height - plan.heightMin > 0.05 ? `${plan.heightMin.toFixed(1)}–` : ''}{plan.height.toFixed(1)} m · {t('rrTravel')} {plan.travel.toFixed(0)} m</b></div>
+            <div className="kv"><span>{t('rrHeight')}</span><b>{plan.height - plan.heightMin > 0.05 ? `${plan.heightMin.toFixed(1)}–` : ''}{plan.height.toFixed(1)} m · {t('rrTravel')} {route!.travel.toFixed(0)} m</b></div>
             <div className="kv"><span>{t('rrHeading')}</span><b>{plan.heading.toFixed(0)}° {compass(plan.heading, th)} · gimbal {plan.gimbalPitch.toFixed(0)}°</b></div>
           </section>
         )}
@@ -354,8 +408,8 @@ export function RoofRouteTool() {
           <button className="btn primary block" disabled={!ready || !name.trim()} onClick={() => { setError(null); setPreview(true) }}><Eye size={18} /> {t('rrPreview')}</button>
         </section>
       </div>
-      {preview && ready && plan && cam && (
-        <RoofPreview plan={plan} cam={cam} s={s} photo={photo.url} size={[W, H]} warns={plan.warns.map((w) => [w, WARN[w]])}
+      {preview && ready && route && cam && (
+        <RoofPreview route={route} cam={cam} s={s} photo={photo.url} size={[W, H]} warns={route.warns.map((w) => [w, WARN[w]])}
           busy={busy} saved={saved} error={error} onExport={() => void send()} onClose={() => setPreview(false)} />
       )}
     </div>

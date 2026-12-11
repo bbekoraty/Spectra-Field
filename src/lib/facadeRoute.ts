@@ -15,7 +15,7 @@
  * LRFTargetAbsAlt is written to 0.1 m.
  */
 import type { PhotoMeta } from './photoMeta'
-import { HOVER_S, LENSES, MIN_CLEARANCE, MIN_TRAVEL_ABOVE, MAX_POINTS, OVERLAP, SPEED, TRAVEL_DEFAULT, norm180, routeKmz, sameDay, type Lens, type WpPlan, type WpShot, type XY } from './roofRoute'
+import { LENSES, MIN_CLEARANCE, MIN_TRAVEL_ABOVE, OVERLAP, TRAVEL_DEFAULT, norm180, routeKmz, routeTime, sameDay, splitRoute, type Lens, type WpPlan, type WpShot, type XY } from './roofRoute'
 
 const rad = (d: number) => (d * Math.PI) / 180
 const deg = (r: number) => (r * 180) / Math.PI
@@ -35,8 +35,10 @@ export interface FacadeSettings {
   floor: number
   /** take-off security height; null = the highest point + TRAVEL_DEFAULT */
   travel: number | null
+  /** minutes one battery may fly; the route is cut into files that each fit. Null = cut at 150 points only */
+  battery: number | null
 }
-export const FACADE_DEFAULTS: FacadeSettings = { lens: 'tele', distance: 10, proud: 0, margin: 0.5, bottom: 0, floor: 3, travel: null }
+export const FACADE_DEFAULTS: FacadeSettings = { lens: 'tele', distance: 10, proud: 0, margin: 0.5, bottom: 0, floor: 3, travel: null, battery: null }
 /** fixed limits: nobody can switch these off */
 export const MIN_FLOOR = 2, MAX_MARGIN = 5
 /** a row this near above the lowest flying height is photographed from that height too (two points must not sit on top of each other) */
@@ -71,8 +73,9 @@ export interface FacadePlan extends WpPlan {
   clearance: number
   /** where each stand point was, metres in front of the wall's line and along it (for the side view) */
   stand: Array<{ u: number; out: number; z: number }>
-  /** the route cut into files of at most MAX_POINTS points: [first, end) of `shots` */
+  /** the route cut into files (150 points, or a battery each): [first, end) of `shots`, and each file's seconds */
   parts: Array<[number, number]>
+  partSeconds: number[]
   blocks: FBlock[]; warns: FWarn[]
 }
 
@@ -102,7 +105,7 @@ export function planFacade(all: Array<PhotoMeta | null>, s: FacadeSettings, now 
   const none = (): FacadePlan => ({
     shots: [], photos: [], heading: 0, gimbalPitch: 0, height: 0, heightMin: 0, travel: 0, lengthM: 0, seconds: 0, manualYaw: false,
     origin: { lat: 0, lon: 0 }, spots: [], edge: [], left: 0, right: 0, top: 0, bottom: s.bottom, width: 0,
-    frame, mmPerPx: (frame[0] / lens.px[0]) * 1000, rows: 0, cols: 0, clearance: s.distance - s.proud, stand: [], parts: [], blocks, warns,
+    frame, mmPerPx: (frame[0] / lens.px[0]) * 1000, rows: 0, cols: 0, clearance: s.distance - s.proud, stand: [], parts: [], partSeconds: [], blocks, warns,
   })
   const ms = all.filter((m): m is PhotoMeta => !!m).slice(0, MAX_SPOTS)
   if (ms.length < 2) return none()
@@ -183,13 +186,12 @@ export function planFacade(all: Array<PhotoMeta | null>, s: FacadeSettings, now 
   const height = Math.max(...shots.map((x) => x.height)), heightMin = Math.min(...shots.map((x) => x.height))
   const travel = s.travel ?? Math.ceil(height + TRAVEL_DEFAULT)
   if (travel < height + MIN_TRAVEL_ABOVE - 1e-9) blocks.push('travel')
-  const parts: Array<[number, number]> = []
-  for (let i = 0; i < shots.length; i += MAX_POINTS) parts.push([i, Math.min(shots.length, i + MAX_POINTS)])
+  const parts = splitRoute(shots, s.battery)
   if (parts.length > 1) warns.push('parts')
-  const lengthM = shots.slice(1).reduce((sum, x, i) => sum + Math.hypot(x.at[0] - shots[i]!.at[0], x.at[1] - shots[i]!.at[1], x.height - shots[i]!.height), 0)
+  const { lengthM, seconds } = routeTime(shots)
   return {
     ...base, shots, photos, heading: norm180(deg(Math.atan2(face[0], face[1]))), gimbalPitch: 0, height, heightMin, travel, manualYaw: false,
-    lengthM, seconds: Math.round(lengthM / SPEED + photos.length * (HOVER_S + 5)),
+    lengthM, seconds, partSeconds: parts.map(([a, z]) => routeTime(shots.slice(a, z)).seconds),
     frame, mmPerPx: (fw / lens.px[0]) * 1000, rows: zs.length, cols: us.length, parts, blocks, warns,
   }
 }
@@ -200,8 +202,6 @@ export function facadeKmz(p: FacadePlan, s: FacadeSettings, created = Date.now()
   const lens = LENSES.find((l) => l.key === s.lens)!
   return p.parts.map(([from, to]) => {
     const shots = p.shots.slice(from, to)
-    const lengthM = shots.slice(1).reduce((sum, x, i) => sum + Math.hypot(x.at[0] - shots[i]!.at[0], x.at[1] - shots[i]!.at[1], x.height - shots[i]!.height), 0)
-    const n = shots.reduce((sum, x) => sum + 1 + (x.more?.length ?? 0), 0)
-    return routeKmz({ ...p, shots, lengthM, seconds: Math.round(lengthM / SPEED + n * (HOVER_S + 5)) }, lens, p.origin.lat, p.origin.lon, created)
+    return routeKmz({ ...p, shots, ...routeTime(shots) }, lens, p.origin.lat, p.origin.lon, created)
   })
 }

@@ -425,6 +425,7 @@ html.typing { overflow: hidden; }
 .pill.ink { background: var(--ink); color: #fff; }
 .stepper .rbtn { width: 40px; height: 40px; }
 .stepper .pill { min-width: 68px; justify-content: center; text-align: center; }
+.legendDot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; margin-right: 8px; vertical-align: -1px; flex: none; }
 .guide { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
 .guideStep { display: grid; grid-template-rows: auto 1fr; background: var(--s1); border-radius: 22px; box-shadow: var(--sh1); overflow: hidden; }
 .guideArt { position: relative; background: var(--s2); }

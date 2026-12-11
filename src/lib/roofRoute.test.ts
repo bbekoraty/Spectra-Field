@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { unzipSync, strFromU8 } from 'fflate'
 import { parseXmp, readPhotoMeta, type PhotoMeta } from './photoMeta'
-import { DEFAULTS, MIN_CLEARANCE, cameraOf, centres, norm180, photoHeading, planRoof, roofKmz, roofLevel, toGround, toLonLat, toPhoto, type Px } from './roofRoute'
+import { BATTERY_ALLOW, DEFAULTS, MIN_CLEARANCE, cameraOf, centres, norm180, photoHeading, planRoof, planRoofs, roofKmz, roofLevel, roofRouteKmz, routeTime, splitRoute, toGround, toLonLat, toPhoto, type Px } from './roofRoute'
+import { readRouteKmz } from './flightCheck'
 
 // DJI_20261116101143_0007_V.JPG — Matrice 4T, straight down, RTK fix, 5.4 m above the test panel (values from its XMP)
 const XMP = `<x:xmpmeta><rdf:Description xmp:CreateDate="2026-11-16T10:11:43+07:00" tiff:Model="M4T" drone-dji:ImageSource="WideCamera" drone-dji:GpsStatus="RTK"
@@ -386,5 +387,85 @@ describe('against a route exported from DJI Pilot 2', () => {
       expect([...ours].filter((x) => !theirs.has(x))).toEqual([])
       expect([...theirs].filter((x) => !ours.has(x))).toEqual([])
     }
+  })
+})
+
+describe('several faces in one route', () => {
+  const m = meta({ gimbalRoll: 0, gimbalYaw: 0, flightYaw: 0 })
+  const cam = cameraOf(m)!
+  const px = (g: [number, number][]) => g.map((p) => toPhoto(cam, p)) as Px[]
+  // a gable roof seen from above: the south face rises north to the ridge on y = 0, the north face rises south
+  const SOUTH = px([[-3, -2.5], [3, -2.5], [3, 0], [-3, 0]])
+  const NORTH = px([[3, 2.5], [-3, 2.5], [-3, 0], [3, 0]])
+  const s = { ...DEFAULTS, distance: 8, pitch: 25, tilt: 25 }
+  const r = planRoofs(m, [SOUTH, NORTH], s, DAY)
+  it('flies each face with its own heading and climbs to the travel height between them', () => {
+    expect(r.blocks).toEqual([])
+    const a = planRoof(m, SOUTH, { ...s, travel: r.travel }, DAY), b = planRoof(m, NORTH, { ...s, travel: r.travel }, DAY)
+    expect(r.photos).toBe(a.shots.length + b.shots.length)
+    expect(r.shots.length).toBe(r.photos + 2)
+    expect(Math.abs(norm180(a.heading - 0))).toBeLessThan(1)
+    expect(Math.abs(norm180(b.heading - 180))).toBeLessThan(1)
+    const t = r.shots.findIndex((x) => x.transit)
+    expect(t).toBe(a.shots.length)
+    const [up, down] = [r.shots[t]!, r.shots[t + 1]!]
+    expect(up.at).toEqual(r.shots[t - 1]!.at); expect(down.at).toEqual(r.shots[t + 2]!.at)
+    expect(up.height).toBe(r.travel); expect(down.height).toBe(r.travel)
+    expect(r.travel).toBeGreaterThanOrEqual(r.height + 2)
+    expect(r.shots.filter((x) => !x.transit && x.face === 0).every((x) => Math.abs(norm180(x.heading! - a.heading)) < 1e-9)).toBe(true)
+    expect(r.shots.filter((x) => !x.transit && x.face === 1).every((x) => Math.abs(norm180(x.heading! - b.heading)) < 1e-9)).toBe(true)
+  })
+  it('writes one file with a heading per point, no photo where it only passes through, names by face', () => {
+    const [kmz] = roofRouteKmz(r, s, m)
+    const back = readRouteKmz(kmz!)
+    expect(back.points.length).toBe(r.shots.length)
+    expect(back.points.filter((p) => !p.pitches.length).length).toBe(2)
+    expect(back.photos).toBe(r.photos)
+    expect(back.points[0]!.tags[0]).toBe('F1R01P001')
+    expect(back.points.at(-1)!.tags[0]).toMatch(/^F2R\d\dP\d{3}$/)
+    expect(Math.abs(norm180(back.points.at(-1)!.heading - 180))).toBeLessThan(1)
+    expect(back.travel).toBe(r.travel)
+  })
+  it('flying by hand is one face only', () => {
+    expect(planRoofs(m, [SOUTH, NORTH], { ...s, manualYaw: true }, DAY).manualYaw).toBe(false)
+    expect(planRoofs(m, [SOUTH], { ...s, manualYaw: true }, DAY).manualYaw).toBe(true)
+  })
+  it('one face writes exactly what the one-face route wrote before', () => {
+    const one = planRoofs(m, [SOUTH], s, DAY), p = planRoof(m, SOUTH, s, DAY)
+    const a = unzipSync(roofRouteKmz(one, s, m, 1)[0]!), b = unzipSync(roofKmz(p, s, m, 1))
+    for (const f of ['wpmz/template.kml', 'wpmz/waylines.wpml']) expect(strFromU8(a[f]!)).toBe(strFromU8(b[f]!))
+  })
+  it('an incomplete face blocks the route', () => {
+    expect(planRoofs(m, [SOUTH, NORTH.slice(0, 3)], s, DAY).blocks).toContain('corners')
+  })
+})
+
+describe('a battery per file', () => {
+  const m = meta({ gimbalRoll: 0, gimbalYaw: 0, flightYaw: 0 })
+  const cam = cameraOf(m)!
+  const px = (g: [number, number][]) => g.map((p) => toPhoto(cam, p)) as Px[]
+  const SOUTH = px([[-3, -2.5], [3, -2.5], [3, 0], [-3, 0]]), NORTH = px([[3, 2.5], [-3, 2.5], [-3, 0], [3, 0]])
+  const s = { ...DEFAULTS, distance: 5, pitch: 25, tilt: 25 }
+  it('cuts the route so each file fits one battery, and never ends a file on the climb out of a face', () => {
+    const whole = planRoofs(m, [SOUTH, NORTH], s, DAY)
+    const minutes = Math.ceil((whole.seconds / 2.5 + BATTERY_ALLOW) / 60)
+    const r = planRoofs(m, [SOUTH, NORTH], { ...s, battery: minutes }, DAY)
+    expect(r.parts.length).toBeGreaterThanOrEqual(3)
+    expect(r.parts[0]![0]).toBe(0); expect(r.parts.at(-1)![1]).toBe(r.shots.length)
+    r.parts.forEach(([a, b], i) => {
+      if (i) expect(a).toBe(r.parts[i - 1]![1])
+      expect(r.partSeconds[i]).toBeLessThanOrEqual(minutes * 60 - BATTERY_ALLOW)
+      if (b < r.shots.length) expect(r.shots[b - 1]!.transit).toBeFalsy()
+    })
+    // even files: none much shorter than the others
+    expect(Math.min(...r.partSeconds)).toBeGreaterThan(0.6 * Math.max(...r.partSeconds))
+    expect(roofRouteKmz(r, { ...s, battery: minutes }, m).length).toBe(r.parts.length)
+    const n = roofRouteKmz(r, { ...s, battery: minutes }, m).reduce((sum, f) => sum + readRouteKmz(f).photos, 0)
+    expect(n).toBe(r.photos)
+  })
+  it('without a battery time only 150 points cut it', () => {
+    const shots = Array.from({ length: 320 }, (_, i) => ({ at: [i * 0.5, 0] as [number, number], height: 10, row: 0 }))
+    expect(splitRoute(shots, null).map(([a, b]) => b - a)).toEqual([150, 150, 20])
+    expect(routeTime(shots).lengthM).toBeCloseTo(159.5, 6)
   })
 })

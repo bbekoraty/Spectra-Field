@@ -167,3 +167,21 @@ of the wall (ground, cars). So the bottom is a height above take-off, not an aim
   files (`name 1of2` …).
 - Not tried in flight: the route itself, several photos in one action group, and how the aircraft holds its place
   close to a wall. The app cannot see trees or wires between take-off and the first point.
+
+## Several faces, battery files, after-flight check (11 Dec 2026, not flight-tested)
+
+- Several faces in one roof route: after a face's four corners, "+" starts the next (up to 6), all on the same
+  overview photo and settings. Each face keeps its own heading and gimbal pitch (per-point heading in WPML). Between
+  faces the route climbs to the travel height above the last point, crosses there and comes down onto the next face's
+  first point, so it never cuts across a ridge. Photo names carry the face: `F2R01P003`. Flying by hand is one face only.
+- Split by battery (roof, wall, retake): minutes per battery; 3 min are kept for climbing out, coming back and
+  landing. The route is cut into files of even length (≤ 150 points each), never ending on a climb between faces.
+  Each file starts with the climb to the travel height, as Pilot 2 flies any route.
+- After the flight (`#/t/check`, `src/lib/flightCheck.ts`): the route is read back from its own .kmz (only routes this
+  app wrote), the photos are matched to its points by the file suffix in their names if Pilot 2 writes it there,
+  otherwise by position (nearest point, clearly nearer than the next, within half the point spacing and 1.5 m) and,
+  at a point with several photos, by gimbal pitch. Soft = sharpness (Laplacian variance of the centre 1024 px at half
+  size) under half the flight's median; turned = lines more than 2° off the edges. The retake route keeps the chosen
+  points and the climbs between faces, with the first flight's names and heights.
+- Not known yet: whether Pilot 2 puts the file suffix in the photo names (position matching covers it either way),
+  and how long decoding 100+ photos takes on the remote.

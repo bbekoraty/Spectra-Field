@@ -1,10 +1,10 @@
-import { ChevronLeft, ChevronRight, Download, Eye, HelpCircle, ImagePlus, Pause, Play, Plus, X as Close } from 'lucide-react'
+import { BatteryMedium, ChevronLeft, ChevronRight, Download, Eye, HelpCircle, ImagePlus, Pause, Play, Plus, X as Close } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useLang, useT, type Key } from '../../lib/i18n'
 import { addRoute, fileName, saveToDevice } from '../../lib/library'
 import { readPhotoMeta, type PhotoMeta } from '../../lib/photoMeta'
 import { FACADE_DEFAULTS, MAX_MARGIN, MAX_SPOTS, MIN_FLOOR, facadeKmz, planFacade, type FBlock, type FWarn, type FacadePlan, type FacadeSettings } from '../../lib/facadeRoute'
-import { HOVER_S, LENSES, MIN_CLEARANCE, MIN_TRAVEL_ABOVE } from '../../lib/roofRoute'
+import { BATTERY_ALLOW, BATTERY_DEFAULT, BATTERY_MAX, BATTERY_MIN, HOVER_S, LENSES, MIN_CLEARANCE, MIN_TRAVEL_ABOVE } from '../../lib/roofRoute'
 import { compass } from './SunTool'
 import { Stepper } from './RoofRouteTool'
 import { GuideSheet, GuideSteps } from './HelpGuide'
@@ -249,10 +249,22 @@ export function FacadeRouteTool() {
           <Stepper label={t('frBottom')} value={s.bottom} unit="m" step={0.5} min={-5} max={Math.max(-5, Math.floor((plan.top - 0.5) * 2) / 2)} digits={1} onChange={(v) => set({ bottom: v })} />
           <Stepper label={t('frFloor')} value={s.floor} unit="m" step={0.5} min={MIN_FLOOR} max={20} digits={1} onChange={(v) => set({ floor: v, travel: null })} />
           {plan.shots.length > 0 && <Stepper label={t('rrTravel')} value={plan.travel} unit="m" step={1} min={Math.ceil(plan.height + MIN_TRAVEL_ABOVE)} max={120} onChange={(v) => set({ travel: v })} />}
+          <div className="row">
+            <span className="muted grow"><BatteryMedium size={16} style={{ verticalAlign: '-3px' }} /> {t('rrBattery')}</span>
+            <div className="seg small" role="group" aria-label={t('rrBattery')}>
+              <button aria-pressed={s.battery == null} onClick={() => set({ battery: null })}>{t('rrOff')}</button>
+              <button aria-pressed={s.battery != null} onClick={() => { if (s.battery == null) set({ battery: BATTERY_DEFAULT }) }}>{t('rrOn')}</button>
+            </div>
+          </div>
+          {s.battery != null && <>
+            <Stepper label={t('rrBatteryMin')} value={s.battery} unit="min" step={1} min={BATTERY_MIN} max={BATTERY_MAX} onChange={(v) => set({ battery: v })} />
+            <div className="muted">{t('rrBatteryNote').replace('{m}', String(BATTERY_ALLOW / 60))}</div>
+          </>}
         </section>
         {plan.shots.length > 0 && (
           <section className="card">
             <div className="bigNum"><b className="spec">{plan.photos.length}</b><span>{t('rrShots')} · {plan.rows} × {plan.cols} · ≈ {mmss(plan.seconds)}</span></div>
+            {plan.parts.length > 1 && <div className="kv"><span>{t('rrFiles')}</span><b>{plan.parts.length} · {plan.partSeconds.map(mmss).join(' / ')}</b></div>}
             <div className="kv"><span>{t('frCovered')}</span><b>{(plan.right - plan.left).toFixed(1)} × {(plan.top - plan.bottom).toFixed(1)} m</b></div>
             <div className="kv"><span>{t('frameSize')}</span><b>{plan.frame[0].toFixed(1)} × {plan.frame[1].toFixed(1)} m · {plan.mmPerPx.toFixed(2)} mm/px</b></div>
             <div className="kv"><span>{t('frClearance')}</span><b>{plan.clearance.toFixed(1)} m</b></div>

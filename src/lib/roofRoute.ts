@@ -125,8 +125,15 @@ export interface Settings {
    * course is whole in at least one photo, and the rows step by whole courses from the eave. Null = off.
    */
   tiles: { length: number; spacing: number } | null
+  /** minutes one battery may fly the route for; the route is cut into files that each fit. Null = one file (≤ 150 points) */
+  battery: number | null
 }
-export const DEFAULTS: Settings = { lens: 'tele', distance: 15, tilt: 0, pitch: null, topAbove: 0, travel: null, trim: 0, tiles: null, lock: null, manualYaw: false }
+export const DEFAULTS: Settings = { lens: 'tele', distance: 15, tilt: 0, pitch: null, topAbove: 0, travel: null, trim: 0, tiles: null, lock: null, manualYaw: false, battery: null }
+/** what a battery spends besides the route itself: up to the travel height, out to the first point, back and down */
+export const BATTERY_ALLOW = 180
+export const BATTERY_DEFAULT = 25, BATTERY_MIN = 8, BATTERY_MAX = 40
+/** most faces in one route */
+export const MAX_FACES = 6
 export const MANUAL_WAIT_S = 25
 /** how far the aircraft can be off along the slope with RTK (hover ±0.1 m) plus the corners tapped on the photo */
 export const PLACE_ERR = 0.15
@@ -182,6 +189,12 @@ export interface WpShot {
   at: XY; height: number; row: number
   /** this point's own gimbal pitch, and further pitches photographed from the same point after it */
   pitch?: number; more?: number[]
+  /** this point's own heading (several roof faces in one route), else the plan's */
+  heading?: number
+  /** a point the aircraft only passes through: no photo, no gimbal, no zoom */
+  transit?: boolean
+  /** the photo's file suffix, kept when a route is rebuilt (a retake keeps the names of the first flight) */
+  tag?: string
 }
 export interface WpPlan { shots: WpShot[]; heading: number; gimbalPitch: number; height: number; travel: number; lengthM: number; seconds: number; manualYaw: boolean }
 
@@ -384,6 +397,111 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
   }
 }
 
+// ---- time, batteries, several faces ----------------------------------------------------------------------------------
+/** length and seconds of a route: every leg at SPEED; at every photo a hover, the photo and settling; the by-hand wait */
+export function routeTime(shots: WpShot[], manualYaw = false): { lengthM: number; seconds: number } {
+  let lengthM = 0, seconds = manualYaw && shots.length ? MANUAL_WAIT_S : 0
+  shots.forEach((x, i) => {
+    if (i > 0) { const p = shots[i - 1]!, d = Math.hypot(x.at[0] - p.at[0], x.at[1] - p.at[1], x.height - p.height); lengthM += d; seconds += d / SPEED }
+    if (!x.transit) seconds += (1 + (x.more?.length ?? 0)) * (HOVER_S + 5)
+  })
+  return { lengthM, seconds: Math.round(seconds) }
+}
+
+/**
+ * The route cut into files: each at most MAX_POINTS points and, with a battery time, short enough that the route plus
+ * BATTERY_ALLOW (up, out, back, down) fits in it. Returns [first, end) of each file. A file never ends on a point the
+ * aircraft only passes through when the next one could take it, and never starts with one that leads nowhere.
+ */
+export function splitRoute(shots: WpShot[], battery: number | null, manualYaw = false): Array<[number, number]> {
+  if (!shots.length) return []
+  const greedy = (budget: number) => {
+    const parts: Array<[number, number]> = []
+    let from = 0
+    for (let i = 1; i <= shots.length; i++) {
+      const over = i < shots.length && (i - from >= MAX_POINTS || routeTime(shots.slice(from, i + 1), manualYaw).seconds > budget)
+      if (i === shots.length || over) {
+        let end = i
+        // don't leave a file ending in the climb out of a face: give those points to the next file
+        while (end - 1 > from && shots[end - 1]!.transit && end < shots.length) end--
+        parts.push([from, end]); from = end; i = end
+      }
+    }
+    return parts
+  }
+  const limit = battery == null ? Infinity : Math.max(60, battery * 60 - BATTERY_ALLOW)
+  const first = greedy(limit)
+  if (first.length < 2 || battery == null) return first
+  // as many files as needed, but even: the smallest budget that still needs no more files
+  const total = routeTime(shots, manualYaw).seconds
+  for (let b = total / first.length; b < limit; b *= 1.02) { const even = greedy(b); if (even.length <= first.length) return even }
+  return first
+}
+
+export interface RouteShot extends WpShot { face: number; shot: number }   // shot −1: passing between faces
+/** several faces of one roof flown in one route, from one overview photo */
+export interface RoofRoute extends WpPlan {
+  faces: Plan[]
+  shots: RouteShot[]
+  photos: number
+  heightMin: number
+  parts: Array<[number, number]>
+  /** seconds of each file */
+  partSeconds: number[]
+  blocks: Block[]; warns: Warn[]
+}
+
+/**
+ * The faces planned with the same settings, one after another: each keeps its own heading and gimbal pitch. Between
+ * two faces the aircraft climbs to the travel height, crosses there, and comes down onto the next face, so it never
+ * cuts across a ridge. The travel height is shared: the highest point of all the faces + TRAVEL_DEFAULT unless set.
+ * Flying by hand is for one face only (one heading).
+ */
+export function planRoofs(m: PhotoMeta, faces: Px[][], s: Settings, now: Date = new Date()): RoofRoute {
+  const list = faces.length ? faces.slice(0, MAX_FACES) : [[]]
+  const manualYaw = s.manualYaw && list.length === 1
+  const first = list.map((c) => planRoof(m, c, { ...s, manualYaw, travel: null }, now))
+  const top = Math.max(...first.map((p) => p.height))
+  const travel = s.travel ?? Math.ceil(top + TRAVEL_DEFAULT)
+  const plans = list.map((c) => planRoof(m, c, { ...s, manualYaw, travel }, now))
+  const blocks = [...new Set(plans.flatMap((p) => p.blocks))]
+  const warns = [...new Set(plans.flatMap((p) => p.warns))].filter((w) => w !== 'many')
+  const shots: RouteShot[] = []
+  plans.forEach((p, f) => {
+    if (!p.shots.length) return
+    const at = (x: Shot): RouteShot => ({ at: x.at, height: x.height, row: x.row, heading: p.heading, pitch: p.gimbalPitch, face: f, shot: -1 })
+    if (shots.length) {
+      const last = shots[shots.length - 1]!
+      shots.push({ ...last, height: travel, transit: true, face: last.face, shot: -1, tag: undefined, more: undefined })
+      shots.push({ ...at(p.shots[0]!), height: travel, transit: true })
+    }
+    p.shots.forEach((x, j) => {
+      const tag = list.length > 1 ? `F${f + 1}R${String(x.row + 1).padStart(2, '0')}P${String(j + 1).padStart(3, '0')}` : undefined
+      shots.push({ ...at(x), shot: j, tag })
+    })
+  })
+  const hs = shots.filter((x) => !x.transit).map((x) => x.height)
+  const height = hs.length ? Math.max(...hs) : top, heightMin = hs.length ? Math.min(...hs) : top
+  if (travel < height + MIN_TRAVEL_ABOVE - 1e-9 && !blocks.includes('travel')) blocks.push('travel')
+  const parts = splitRoute(shots, s.battery, manualYaw)
+  const { lengthM, seconds } = routeTime(shots, manualYaw)
+  return {
+    faces: plans, shots, photos: shots.filter((x) => !x.transit).length, heading: plans[0]!.heading, gimbalPitch: plans[0]!.gimbalPitch,
+    height, heightMin, travel, lengthM, seconds, manualYaw, parts,
+    partSeconds: parts.map(([a, b]) => routeTime(shots.slice(a, b), manualYaw).seconds), blocks, warns,
+  }
+}
+
+/** The route as .kmz files, one per part. Refuses a blocked route. */
+export function roofRouteKmz(r: RoofRoute, s: Settings, m: PhotoMeta, created = Date.now()): Uint8Array[] {
+  if (r.blocks.length || !r.photos || m.lat == null || m.lon == null) throw new Error(`blocked: ${r.blocks.join(', ') || 'empty'}`)
+  const lens = LENSES.find((l) => l.key === s.lens)!
+  return r.parts.map(([a, b]) => {
+    const shots = r.shots.slice(a, b)
+    return routeKmz({ ...r, shots, ...routeTime(shots, r.manualYaw) }, lens, m.lat!, m.lon!, created)
+  })
+}
+
 // ---- where on earth -------------------------------------------------------------------------------------------------
 /** metres east / north of a WGS84 position → [lon, lat] (good to millimetres over a roof) */
 export function toLonLat(lat0: number, lon0: number, p: XY): [number, number] {
@@ -445,6 +563,7 @@ ${body.split('\n').map((l) => `              ${l}`).join('\n')}
             </wpml:actionActuatorFuncParam>
           </wpml:action>`
   const wait = p.manualYaw && i === 0, shot = p.shots[i]!
+  if (shot.transit) return ''
   const gimbal = (pitch: number) => act('gimbalRotate', `<wpml:gimbalRotateMode>absoluteAngle</wpml:gimbalRotateMode>
 <wpml:gimbalPitchRotateEnable>1</wpml:gimbalPitchRotateEnable>
 <wpml:gimbalPitchRotateAngle>${n(pitch, 1)}</wpml:gimbalPitchRotateAngle>
@@ -464,13 +583,13 @@ ${body.split('\n').map((l) => `              ${l}`).join('\n')}
 <wpml:isInfiniteFocus>0</wpml:isInfiniteFocus>
 <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
 <wpml:isCalibrationFocus>0</wpml:isCalibrationFocus>`)
-  const photo = (tag: string) => act('takePhoto', `<wpml:fileSuffix>R${String(shot.row + 1).padStart(2, '0')}P${String(i + 1).padStart(3, '0')}${tag}</wpml:fileSuffix>
+  const photo = (tag: string) => act('takePhoto', `<wpml:fileSuffix>${shot.tag ?? `R${String(shot.row + 1).padStart(2, '0')}P${String(i + 1).padStart(3, '0')}`}${tag}</wpml:fileSuffix>
 <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
 <wpml:useGlobalPayloadLensIndex>1</wpml:useGlobalPayloadLensIndex>${executed ? `\n<wpml:payloadLensIndex>${IMAGE_FORMAT}</wpml:payloadLensIndex>` : ''}`)
   const list = [
     // by hand: turn to the planned heading once, here; the pilot then turns it exactly during the wait
-    ...(wait ? [act('rotateYaw', `<wpml:aircraftHeading>${n(p.heading, 1)}</wpml:aircraftHeading>
-<wpml:aircraftPathMode>${p.heading >= 0 ? 'clockwise' : 'counterClockwise'}</wpml:aircraftPathMode>`)] : []),
+    ...(wait ? [act('rotateYaw', `<wpml:aircraftHeading>${n(shot.heading ?? p.heading, 1)}</wpml:aircraftHeading>
+<wpml:aircraftPathMode>${(shot.heading ?? p.heading) >= 0 ? 'clockwise' : 'counterClockwise'}</wpml:aircraftPathMode>`)] : []),
     gimbal(shot.pitch ?? p.gimbalPitch),
     act('zoom', `<wpml:focalLength>${lens.focal35}</wpml:focalLength>
 <wpml:isUseFocalFactor>0</wpml:isUseFocalFactor>
@@ -504,7 +623,7 @@ ${point(lat, lon, s)}
         <wpml:waypointSpeed>${n(SPEED)}</wpml:waypointSpeed>
         <wpml:waypointHeadingParam>
           <wpml:waypointHeadingMode>${p.manualYaw ? 'manually' : 'smoothTransition'}</wpml:waypointHeadingMode>
-          <wpml:waypointHeadingAngle>${n(p.heading, 1)}</wpml:waypointHeadingAngle>
+          <wpml:waypointHeadingAngle>${n(s.heading ?? p.heading, 1)}</wpml:waypointHeadingAngle>
           <wpml:waypointPoiPoint>0.000000,0.000000,0.000000</wpml:waypointPoiPoint>
           <wpml:waypointHeadingAngleEnable>${p.manualYaw ? 0 : 1}</wpml:waypointHeadingAngleEnable>
           <wpml:waypointHeadingPathMode>followBadArc</wpml:waypointHeadingPathMode>
@@ -548,7 +667,7 @@ ${point(lat, lon, s)}
         <wpml:height>${n(s.height)}</wpml:height>
         <wpml:waypointHeadingParam>
           <wpml:waypointHeadingMode>${p.manualYaw ? 'manually' : 'smoothTransition'}</wpml:waypointHeadingMode>
-          <wpml:waypointHeadingAngle>${n(p.heading, 1)}</wpml:waypointHeadingAngle>
+          <wpml:waypointHeadingAngle>${n(s.heading ?? p.heading, 1)}</wpml:waypointHeadingAngle>
           <wpml:waypointPoiPoint>0.000000,0.000000,0.000000</wpml:waypointPoiPoint>
           <wpml:waypointHeadingPathMode>followBadArc</wpml:waypointHeadingPathMode>
           <wpml:waypointHeadingPoiIndex>0</wpml:waypointHeadingPoiIndex>
