@@ -1,26 +1,27 @@
-import { Eye, HelpCircle, ImagePlus, Minus, Plus, RotateCcw, Undo2 } from 'lucide-react'
+import { Eye, HelpCircle, ImagePlus, Maximize, Minus, Plus, RotateCcw, ScanLine, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import { useLang, useT, type Key } from '../../lib/i18n'
 import { addRoute, fileName, saveToDevice } from '../../lib/library'
 import { readPhotoMeta, type PhotoMeta } from '../../lib/photoMeta'
-import { DEFAULTS, MAX_PITCH, MIN_CLEARANCE, MIN_TRAVEL_ABOVE, cameraOf, photoHeading, planRoof, roofKmz, roofLevel, toPhoto, type Block, type Px, type Settings, type Warn } from '../../lib/roofRoute'
+import { DEFAULTS, MAX_PITCH, MAX_TRIM, MIN_CLEARANCE, MIN_TRAVEL_ABOVE, cameraOf, photoHeading, planRoof, roofKmz, roofLevel, toPhoto, type Block, type Px, type Settings, type Warn } from '../../lib/roofRoute'
+import { combine, photoAngle } from '../../lib/tileAngle'
 import { fmtDate } from '../../lib/geo'
 import { compass } from './SunTool'
 import { RoofPreview } from './RoofPreview'
 
 const CORNER: Key[] = ['rrEaveL', 'rrEaveR', 'rrRidgeR', 'rrRidgeL']
-const BLOCK: Record<Block, Key> = { 'no-laser': 'rrNoLaser', 'no-rel-alt': 'rrNoRelAlt', 'no-position': 'rrNoPosition', 'no-camera': 'rrNoCamera', corners: 'rrBadCorners', order: 'rrBadOrder', clearance: 'rrTooClose', travel: 'rrTravelLow', empty: 'rrBadCorners' }
+const BLOCK: Record<Block, Key> = { 'no-laser': 'rrNoLaser', 'no-rel-alt': 'rrNoRelAlt', 'no-position': 'rrNoPosition', 'no-camera': 'rrNoCamera', corners: 'rrBadCorners', order: 'rrBadOrder', clearance: 'rrTooClose', travel: 'rrTravelLow', empty: 'rrBadCorners', 'tile-close': 'rrTileClose' }
 const WARN: Record<Warn, Key> = { 'no-rtk': 'rrNoRtk', tilted: 'rrTilted', 'other-day': 'rrOtherDay', many: 'rrMany', 'not-wide': 'rrNotWide', 'pitch-doubt': 'rrPitchDoubt' }
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
 /** A number changed by − / + only, so the remote's keyboard is never needed. */
-function Stepper({ label, value, unit, step, min, max, onChange }: { label: string; value: number; unit: string; step: number; min: number; max: number; onChange(v: number): void }) {
+function Stepper({ label, value, unit, step, min, max, digits, onChange }: { label: string; value: number; unit: string; step: number; min: number; max: number; digits?: number; onChange(v: number): void }) {
   const set = (v: number) => onChange(Math.min(max, Math.max(min, Math.round(v / step) * step)))
   return (
     <div className="row stepper">
       <span className="muted grow">{label}</span>
       <button className="rbtn" aria-label={`${label} −`} disabled={value <= min} onClick={() => set(value - step)}><Minus size={18} /></button>
-      <span className="pill mono">{value.toFixed(step < 1 ? 1 : 0)} {unit}</span>
+      <span className="pill mono">{value.toFixed(digits ?? (step < 1 ? 1 : 0))} {unit}</span>
       <button className="rbtn" aria-label={`${label} +`} disabled={value >= max} onClick={() => set(value + step)}><Plus size={18} /></button>
     </div>
   )
@@ -43,8 +44,13 @@ export function RoofRouteTool() {
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState<string | null>(null)
   const [preview, setPreview] = useState(false)
+  const [measured, setMeasured] = useState<{ angle: number; spread: number; n: number; weak: boolean } | 'busy' | 'error' | null>(null)
+  // the part of the photo on screen (zoomed in), in photo pixels; null = the whole photo
+  const [vb, setVb] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  const [dragAt, setDragAt] = useState<Px | null>(null)
   const svg = useRef<SVGSVGElement>(null)
-  const drag = useRef<number | null>(null)
+  const pointers = useRef(new Map<number, { x: number; y: number }>())
+  const gesture = useRef<{ mode: 'tap' | 'pan' | 'corner' | 'pinch'; idx?: number; x0: number; y0: number; vb0: { x: number; y: number; w: number; h: number }; d0?: number } | null>(null)
   useEffect(() => () => { if (photo) URL.revokeObjectURL(photo.url) }, [photo])
 
   const pick = async (file: File) => {
@@ -53,7 +59,7 @@ export function RoofRouteTool() {
       const meta = await readPhotoMeta(file)
       if (!meta.width || !meta.height) throw new Error('size')
       setPhoto({ url: URL.createObjectURL(file), name: file.name, meta })
-      setCorners([]); setS(DEFAULTS)
+      setCorners([]); setS(DEFAULTS); setVb(null); setMeasured(null)
       setName(`Roof ${file.name.replace(/\.[^.]+$/, '').replace(/^DJI_/, '').slice(0, 14)}`)
     } catch { setError(t('rrNotDji')) }
   }
@@ -63,27 +69,105 @@ export function RoofRouteTool() {
   const plan = useMemo(() => (meta ? planRoof(meta, corners, s) : null), [meta, corners, s])
   const level = meta ? roofLevel(meta) : null
   const head = meta ? photoHeading(meta) : null
-  const W = meta?.width ?? 4, H = meta?.height ?? 3, k = W / 400      // k: one "screen" unit on the photo
+  const W = meta?.width ?? 4, H = meta?.height ?? 3
+  const view = vb ?? { x: 0, y: 0, w: W, h: H }
+  const k = view.w / 400      // k: one "screen" unit on the photo, at the zoom shown
   const ready = Boolean(plan && corners.length === 4 && !plan.blocks.length && plan.shots.length)
   const set = (p: Partial<Settings>) => { setSaved(null); setS((x) => ({ ...x, ...p })) }
 
-  const at = (e: RPointerEvent): Px | null => {
-    const m = svg.current?.getScreenCTM()
-    if (!m) return null
-    const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse())
-    return [Math.min(W, Math.max(0, p.x)), Math.min(H, Math.max(0, p.y))]
+  // ---- zoom and pan on the photo: one finger marks or drags a corner (or pans when zoomed in), two fingers zoom ----
+  type Box = { x: number; y: number; w: number; h: number }
+  const MIN_W = W / 12
+  const fit = (b: Box): Box | null => {
+    const w = Math.min(W, Math.max(MIN_W, b.w)), h = (w * H) / W
+    if (w >= W - 1e-6) return null
+    return { w, h, x: Math.min(W - w, Math.max(0, b.x)), y: Math.min(H - h, Math.max(0, b.y)) }
+  }
+  /** where a screen point falls on the photo, for the box shown (the photo is fitted inside the element) */
+  const place = (b: Box) => {
+    const r = svg.current!.getBoundingClientRect()
+    const sc = Math.min(r.width / b.w, r.height / b.h)
+    return { sc, ox: r.left + (r.width - b.w * sc) / 2, oy: r.top + (r.height - b.h * sc) / 2 }
+  }
+  const toPx = (cx: number, cy: number, b: Box = view): Px => {
+    const { sc, ox, oy } = place(b)
+    return [Math.min(W, Math.max(0, b.x + (cx - ox) / sc)), Math.min(H, Math.max(0, b.y + (cy - oy) / sc))]
+  }
+  /** zoom by `f` keeping the photo point under (cx, cy) where it is */
+  const zoomAt = (f: number, cx: number, cy: number, b0: Box = view) => {
+    if (!svg.current) return
+    const [px, py] = toPx(cx, cy, b0)
+    const w = Math.min(W, Math.max(MIN_W, b0.w / f)), h = (w * H) / W
+    const { sc, ox, oy } = place({ x: 0, y: 0, w, h })
+    setVb(fit({ w, h, x: px - (cx - ox) / sc, y: py - (cy - oy) / sc }))
+  }
+  const zoomCentre = (f: number) => {
+    const r = svg.current?.getBoundingClientRect()
+    if (r) zoomAt(f, r.left + r.width / 2, r.top + r.height / 2)
   }
   const down = (e: RPointerEvent<SVGSVGElement>) => {
-    const p = at(e)
-    if (!p) return
-    const near = corners.findIndex((c) => Math.hypot(c[0] - p[0], c[1] - p[1]) < 22 * k)
-    if (near >= 0) { drag.current = near; e.currentTarget.setPointerCapture(e.pointerId) }
-    else if (corners.length < 4) { setSaved(null); setCorners([...corners, p]) }
+    e.currentTarget.setPointerCapture(e.pointerId)
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    const ps = [...pointers.current.values()]
+    if (ps.length === 2) {
+      setDragAt(null)
+      gesture.current = { mode: 'pinch', x0: (ps[0]!.x + ps[1]!.x) / 2, y0: (ps[0]!.y + ps[1]!.y) / 2, vb0: view, d0: Math.hypot(ps[0]!.x - ps[1]!.x, ps[0]!.y - ps[1]!.y) }
+      return
+    }
+    if (ps.length > 2) return
+    const p = toPx(e.clientX, e.clientY)
+    const near = corners.findIndex((c) => Math.hypot(c[0] - p[0], c[1] - p[1]) < 24 * k)
+    gesture.current = near >= 0 ? { mode: 'corner', idx: near, x0: e.clientX, y0: e.clientY, vb0: view } : { mode: 'tap', x0: e.clientX, y0: e.clientY, vb0: view }
+    if (near >= 0) setDragAt(corners[near]!)
   }
   const move = (e: RPointerEvent) => {
-    if (drag.current == null) return
-    const p = at(e)
-    if (p) { setSaved(null); setCorners((c) => c.map((x, i) => (i === drag.current ? p : x))) }
+    if (!pointers.current.has(e.pointerId)) return
+    pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
+    const g = gesture.current
+    if (!g) return
+    if (g.mode === 'pinch') {
+      const ps = [...pointers.current.values()]
+      if (ps.length < 2) return
+      const d = Math.hypot(ps[0]!.x - ps[1]!.x, ps[0]!.y - ps[1]!.y), cx = (ps[0]!.x + ps[1]!.x) / 2, cy = (ps[0]!.y + ps[1]!.y) / 2
+      // the photo point under the fingers' first centre follows the centre
+      const [px, py] = toPx(g.x0, g.y0, g.vb0)
+      const w = Math.min(W, Math.max(MIN_W, (g.vb0.w * g.d0!) / Math.max(d, 1))), h = (w * H) / W
+      const { sc, ox, oy } = place({ x: 0, y: 0, w, h })
+      setVb(fit({ w, h, x: px - (cx - ox) / sc, y: py - (cy - oy) / sc }))
+      return
+    }
+    if (g.mode === 'corner') {
+      const p = toPx(e.clientX, e.clientY)
+      setSaved(null); setDragAt(p)
+      setCorners((c) => c.map((x, i) => (i === g.idx ? p : x)))
+      return
+    }
+    const moved = Math.hypot(e.clientX - g.x0, e.clientY - g.y0) > 8
+    if (g.mode === 'tap' && moved && vb) g.mode = 'pan'
+    if (g.mode === 'pan') {
+      const { sc } = place(g.vb0)
+      setVb(fit({ ...g.vb0, x: g.vb0.x - (e.clientX - g.x0) / sc, y: g.vb0.y - (e.clientY - g.y0) / sc }))
+    }
+  }
+  const up = (e: RPointerEvent) => {
+    const g = gesture.current
+    pointers.current.delete(e.pointerId)
+    if (g?.mode === 'tap' && pointers.current.size === 0 && corners.length < 4 && Math.hypot(e.clientX - g.x0, e.clientY - g.y0) <= 8) {
+      setSaved(null); setCorners([...corners, toPx(e.clientX, e.clientY)])
+    }
+    if (pointers.current.size === 0) { gesture.current = null; setDragAt(null) }
+    else if (g?.mode === 'pinch') gesture.current = null
+  }
+  const wheel = (e: React.WheelEvent) => { zoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX, e.clientY) }
+
+  /** close-up photos from a flight of this route: how far their tile joints are turned → the trim to add */
+  const measure = async (files: FileList) => {
+    setMeasured('busy')
+    try {
+      const r = await Promise.all(Array.from(files).slice(0, 20).map((f) => photoAngle(f)))
+      const c = combine(r.map((x) => x.angle))
+      setMeasured({ ...c, n: r.length, weak: r.some((x) => x.strength < 0.15) || c.spread > 1.5 })
+    } catch { setMeasured('error') }
   }
 
   const send = async () => {
@@ -100,7 +184,7 @@ export function RoofRouteTool() {
   const input = <input type="file" accept="image/jpeg" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void pick(f); e.target.value = '' }} />
   const helpCard = help && (
     <section className="card helpCard">
-      <ol>{(['rrHelp1', 'rrHelp2', 'rrHelp3', 'rrHelp4', 'rrHelp5'] as Key[]).map((x) => <li key={x}>{t(x)}</li>)}</ol>
+      <ol>{(['rrHelp1', 'rrHelp2', 'rrHelp6', 'rrHelp3', 'rrHelp7', 'rrHelp4', 'rrHelp5'] as Key[]).map((x) => <li key={x}>{t(x)}</li>)}</ol>
     </section>
   )
   if (!photo || !meta) {
@@ -121,8 +205,9 @@ export function RoofRouteTool() {
     <div className="cols wideLeft">
       <div className="pane stick">
         <section className="stage hero photoStage">
-          <svg ref={svg} viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" onPointerDown={down} onPointerMove={move} onPointerUp={() => { drag.current = null }} onPointerCancel={() => { drag.current = null }} role="img" aria-label={photo.name}>
+          <svg ref={svg} viewBox={`${view.x} ${view.y} ${view.w} ${view.h}`} preserveAspectRatio="xMidYMid meet" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onWheel={wheel} role="img" aria-label={photo.name}>
             <image href={photo.url} width={W} height={H} />
+            {cam && plan && plan.courses.map((c, i) => { const a = toPhoto(cam, c[0]), b = toPhoto(cam, c[1]); return <path key={`c${i}`} d={`M${a[0]} ${a[1]}L${b[0]} ${b[1]}`} stroke="#ffd60a" strokeOpacity={0.85} strokeWidth={1 * k} strokeDasharray={`${4 * k} ${3 * k}`} pointerEvents="none" /> })}
             {cam && plan && plan.shots.length > 0 && <g pointerEvents="none">
               {plan.shots.map((x, i) => <path key={i} d={`M${x.frame.map((c) => toPhoto(cam, c).map((v) => v.toFixed(0)).join(' ')).join('L')}Z`} fill="rgba(255,255,255,.10)" stroke="#fff" strokeWidth={1.2 * k} />)}
               <path d={`M${plan.shots.map((x) => toPhoto(cam, x.target).map((v) => v.toFixed(0)).join(' ')).join('L')}`} fill="none" stroke="#f2884b" strokeWidth={2 * k} strokeLinejoin="round" />
@@ -134,8 +219,9 @@ export function RoofRouteTool() {
               ) })}
             </g>}
             {corners.length > 1 && <path d={`M${corners.map((c) => c.join(' ')).join('L')}${corners.length === 4 ? 'Z' : ''}`} fill="none" stroke="#4f5bff" strokeWidth={2 * k} strokeDasharray={`${6 * k} ${4 * k}`} pointerEvents="none" />}
+            {dragAt && <path d={`M${view.x} ${dragAt[1]}H${view.x + view.w}M${dragAt[0]} ${view.y}V${view.y + view.h}`} stroke="#fff" strokeWidth={0.8 * k} strokeOpacity={0.9} pointerEvents="none" />}
             {corners.map((c, i) => (
-              <g key={i} pointerEvents="none">
+              <g key={i} pointerEvents="none" opacity={dragAt && c === dragAt ? 0.35 : 1}>
                 <circle cx={c[0]} cy={c[1]} r={11 * k} fill="#4f5bff" stroke="#fff" strokeWidth={2 * k} />
                 <text x={c[0]} y={c[1] + 4 * k} textAnchor="middle" fontSize={11 * k} fontWeight={600} fill="#fff">{i + 1}</text>
               </g>
@@ -146,6 +232,12 @@ export function RoofRouteTool() {
             <span className="grow" />
             <button className="rbtn" aria-label={t('undo')} disabled={!corners.length} onClick={() => { setSaved(null); setCorners(corners.slice(0, -1)) }}><Undo2 size={18} /></button>
             <button className="rbtn" aria-label={t('clear')} disabled={!corners.length} onClick={() => { setSaved(null); setCorners([]) }}><RotateCcw size={18} /></button>
+          </div>
+          <div className="zoomBar">
+            <button className="rbtn" aria-label={t('rrZoomIn')} onClick={() => zoomCentre(2)}><ZoomIn size={18} /></button>
+            <button className="rbtn" aria-label={t('rrZoomOut')} disabled={!vb} onClick={() => zoomCentre(0.5)}><ZoomOut size={18} /></button>
+            <button className="rbtn" aria-label={t('rrZoomFit')} disabled={!vb} onClick={() => setVb(null)}><Maximize size={16} /></button>
+            {vb && <span className="pill ink mono">{(W / vb.w).toFixed(1)}×</span>}
           </div>
         </section>
       </div>
@@ -186,12 +278,39 @@ export function RoofRouteTool() {
               {plan?.pitchSeen != null && plan.pitchSeen !== s.pitch && <button className="btn sm" onClick={() => set({ pitch: plan.pitchSeen!, tilt: s.tilt === s.pitch ? Math.min(45, plan.pitchSeen!) : s.tilt, travel: null })}>{t('rrPitchSeen')} ≈ {plan.pitchSeen}°</button>}
             </>}
           <Stepper label={t('rrTilt')} value={s.tilt} unit="°" step={s.pitch == null ? 5 : 1} min={0} max={45} onChange={(v) => set({ tilt: v, travel: null })} />
+          <div className="row">
+            <span className="muted grow">{t('rrTiles')}</span>
+            <div className="seg small" role="group" aria-label={t('rrTiles')}>
+              <button aria-pressed={s.tiles == null} onClick={() => set({ tiles: null })}>{t('rrOff')}</button>
+              <button aria-pressed={s.tiles != null} onClick={() => { if (!s.tiles) set({ tiles: { length: 0.42, spacing: 0.33 } }) }}>{t('rrOn')}</button>
+            </div>
+          </div>
+          {s.tiles && <>
+            <Stepper label={t('rrTileLength')} value={s.tiles.length * 100} unit="cm" step={1} min={20} max={80} onChange={(v) => set({ tiles: { ...s.tiles!, length: v / 100, spacing: Math.min(s.tiles!.spacing, v / 100) } })} />
+            <Stepper label={t('rrTileSpacing')} value={s.tiles.spacing * 100} unit="cm" step={0.5} min={10} max={Math.round(s.tiles.length * 100)} onChange={(v) => set({ tiles: { ...s.tiles!, spacing: v / 100 } })} />
+          </>}
+          <Stepper label={t('rrTrim')} value={s.trim} unit="°" step={0.1} min={-MAX_TRIM} max={MAX_TRIM} digits={1} onChange={(v) => set({ trim: Math.round(v * 10) / 10 })} />
+          <div className="row">
+            <label className="btn sm grow"><ScanLine size={17} /> {t('rrMeasure')}
+              <input type="file" accept="image/jpeg" multiple hidden onChange={(e) => { if (e.target.files?.length) void measure(e.target.files); e.target.value = '' }} /></label>
+            <button className="help" aria-label={t('rrHow')} aria-expanded={help} onClick={() => setHelp(!help)}><HelpCircle size={18} /></button>
+          </div>
+          {measured === 'busy' && <div className="muted">{t('reading')}</div>}
+          {measured === 'error' && <div className="err">{t('cantRead')}</div>}
+          {measured && typeof measured === 'object' && (
+            <div className={`banner${measured.weak ? '' : ' ok'}`}>
+              {t('rrMeasured')} {measured.angle >= 0 ? '+' : ''}{measured.angle.toFixed(1)}° · {measured.n} {t('rrPhotos')}{measured.n > 1 ? ` (± ${(measured.spread / 2).toFixed(1)}°)` : ''}
+              {measured.weak && <div>{t('rrMeasureWeak')}</div>}
+              {Math.abs(measured.angle) >= 0.1 && <button className="btn sm" onClick={() => { set({ trim: Math.round(Math.max(-MAX_TRIM, Math.min(MAX_TRIM, s.trim + measured.angle)) * 10) / 10 }); setMeasured(null) }}>{t('rrApplyTrim')} {s.trim + measured.angle >= 0 ? '+' : ''}{(s.trim + measured.angle).toFixed(1)}°</button>}
+            </div>
+          )}
           {plan && <Stepper label={t('rrTravel')} value={plan.travel} unit="m" step={1} min={Math.ceil(plan.height + MIN_TRAVEL_ABOVE)} max={120} onChange={(v) => set({ travel: v })} />}
         </section>
         {plan && corners.length === 4 && plan.shots.length > 0 && (
           <section className="card">
             <div className="bigNum"><b className="spec">{plan.shots.length}</b><span>{t('rrShots')} · {plan.rows} × {plan.cols} · ≈ {mmss(plan.seconds)}</span></div>
             <div className="kv"><span>{t('frameSize')}</span><b>{plan.frame[0].toFixed(1)} × {plan.frame[1].toFixed(1)} m · {plan.mmPerPx.toFixed(2)} mm/px</b></div>
+            {plan.tiles && <div className="kv"><span>{t('rrCourses')}</span><b>{plan.tiles.whole}/{plan.tiles.courses} {plan.tiles.whole === plan.tiles.courses ? '✓' : ''} · {t('rrRowStep')} {Math.round(plan.tiles.step / s.tiles!.spacing)}</b></div>}
             <div className="kv"><span>{t('rrClearance')}</span><b>{plan.clearance.toFixed(1)} m</b></div>
             <div className="kv"><span>{t('rrHeight')}</span><b>{plan.height - plan.heightMin > 0.05 ? `${plan.heightMin.toFixed(1)}–` : ''}{plan.height.toFixed(1)} m · {t('rrTravel')} {plan.travel.toFixed(0)} m</b></div>
             <div className="kv"><span>{t('rrHeading')}</span><b>{plan.heading.toFixed(0)}° {compass(plan.heading, th)} · gimbal {plan.gimbalPitch.toFixed(0)}°</b></div>

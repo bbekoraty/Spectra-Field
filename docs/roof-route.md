@@ -90,6 +90,31 @@ current point; a side view along the slope to scale (take-off level, roof from e
 and its line of sight, travel height); step, slide or play through the points; heights, distance, heading, gimbal
 and the warnings once more.
 
+## First flight on the test panel (11 Dec 2026)
+
+- Overview photo picked from the Pilot 2 album (`org_…jpg`) still carries the XMP and the laser: works.
+- Close-ups were telephoto, sharp edge to edge (gimbal square to the 25° roof): `imageFormat visable` is right.
+- Corners were first tapped on the wrong edges (the short ends): the app read 3° and set the heading along the panel.
+  Tapped on eave / ridge it read 21° against the customer's 25°.
+- Close-ups were turned a little against the tiles: the eave direction comes from two taps on a whole photo shown
+  small; and some courses were cut between photos at 5 m.
+
+## Zoom, heading trim, tile courses, measuring flown photos
+
+- Zoom on the overview photo: two fingers (or the magnifier buttons, or the mouse wheel); one finger pans when
+  zoomed in, taps a corner, or drags one (with a crosshair). The page itself no longer zooms (viewport
+  `user-scalable=no`), which is what made the grid slide before.
+- Heading trim (±10°, 0.1° steps): turns the aircraft and the whole grid clockwise.
+- Measure from flown photos: pick close-ups from a flight of this route; the app reads how far the tile joints are
+  turned in each (edge directions averaged four-fold at about 800 px; tested on drawn tiles to about 0.1°), takes the
+  median, and offers the new trim (old trim + the angle: joints turned clockwise on the photo = the aircraft faced
+  too far anticlockwise). A weak or scattered reading is flagged. Then export again; same session, same overview.
+- Tile courses (tile length, batten spacing): rows step by whole courses from the eave, two rows overlap by one course
+  plus twice the placing error (0.15 m: RTK hover and the corner taps), 0.3 m beyond eave and ridge; course lines are
+  drawn on the photo and in the preview, with "courses whole in a photo n/N". A frame too small for that is refused.
+  Test panel (8 courses of 42 cm tiles on 33 cm battens, 25°): 15 m → 8 shots, 5 courses a row; 12 m → 15 shots;
+  10 m → 20 shots, 0.25 mm/px; 8 m → 48 shots; 5 m is refused.
+
 ## Heights and speeds (why these values)
 
 - 15 m with the 168 mm lens (7× in Pilot 2): 3.1 × 2.3 m per photo, 0.38 mm/px. 10–12 m gives 0.25–0.30 mm/px for

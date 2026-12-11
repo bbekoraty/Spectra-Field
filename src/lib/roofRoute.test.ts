@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, readFileSync } from 'node:fs'
 import { unzipSync, strFromU8 } from 'fflate'
 import { parseXmp, readPhotoMeta, type PhotoMeta } from './photoMeta'
-import { DEFAULTS, MIN_CLEARANCE, cameraOf, centres, photoHeading, planRoof, roofKmz, roofLevel, toGround, toLonLat, toPhoto, type Px } from './roofRoute'
+import { DEFAULTS, MIN_CLEARANCE, cameraOf, centres, norm180, photoHeading, planRoof, roofKmz, roofLevel, toGround, toLonLat, toPhoto, type Px } from './roofRoute'
 
 // DJI_20261116101143_0007_V.JPG — Matrice 4T, straight down, RTK fix, 5.4 m above the test panel (values from its XMP)
 const XMP = `<x:xmpmeta><rdf:Description xmp:CreateDate="2026-11-16T10:11:43+07:00" tiff:Model="M4T" drone-dji:ImageSource="WideCamera" drone-dji:GpsStatus="RTK"
@@ -201,6 +201,47 @@ describe('a pitched roof', () => {
     expect(tpl).toContain('<wpml:useGlobalHeight>0</wpml:useGlobalHeight>')
     expect(way).toContain('<wpml:gimbalPitchRotateAngle>-60</wpml:gimbalPitchRotateAngle>')
     expect(way).toContain(`<wpml:takeOffSecurityHeight>${p.travel}</wpml:takeOffSecurityHeight>`)
+  })
+})
+
+describe('heading trim and tile courses', () => {
+  const PITCH = 25, K = Math.tan((PITCH * Math.PI) / 180)
+  const m = meta({ gimbalRoll: 0, gimbalYaw: 0, flightYaw: 0 })
+  const cam = cameraOf(m)!
+  const seen = (e: number, n: number): Px => toPhoto(cam, [e, n, n * K])
+  // a face 7 m along the eave, 2.72 m along the slope: 8 courses of 0.42 m tiles on 0.33 m battens
+  const L = 2.72 * Math.cos((PITCH * Math.PI) / 180)
+  const FACE: Px[] = [seen(-3.5, -L / 2), seen(3.5, -L / 2), seen(3.5, L / 2), seen(-3.5, L / 2)]
+  const on = { ...DEFAULTS, pitch: PITCH, tilt: PITCH }
+
+  it('turns the heading and the grid by the trim', () => {
+    const a = planRoof(m, FACE, on, DAY), b = planRoof(m, FACE, { ...on, trim: 1.5 }, DAY)
+    expect(norm180(b.heading - a.heading)).toBeCloseTo(1.5, 6)
+    // the frame's side along the eave turns with it
+    const side = (p: typeof a) => { const f = p.shots[0]!.frame; return Math.atan2(f[1][0] - f[0][0], f[1][1] - f[0][1]) * 180 / Math.PI }
+    expect(norm180(side(b) - side(a))).toBeCloseTo(1.5, 6)
+    expect(planRoof(m, FACE, { ...on, trim: -2 }, DAY).blocks).toEqual([])
+  })
+  it('steps the rows by whole courses and keeps every course whole in a photo', () => {
+    const tiles = { length: 0.42, spacing: 0.33 }
+    for (const d of [10, 12, 15, 20]) {
+      const p = planRoof(m, FACE, { ...on, distance: d, tiles }, DAY)
+      expect(p.blocks).toEqual([])
+      expect(p.tiles!.step / 0.33).toBeCloseTo(Math.round(p.tiles!.step / 0.33), 6)
+      expect(p.tiles!.overlap).toBeGreaterThanOrEqual(0.33 + 2 * 0.15 - 1e-9)
+      expect(p.tiles!.courses).toBe(8)
+      expect(p.tiles!.whole).toBe(8)
+      expect(p.courses.length).toBe(8)
+      const rows = [...new Set(p.shots.map((x) => x.v))].sort((x, y) => x - y)
+      for (let i = 1; i < rows.length; i++) expect((rows[i]! - rows[i - 1]!) / Math.cos((PITCH * Math.PI) / 180)).toBeCloseTo(p.tiles!.step, 6)
+    }
+    // 10 m: 1.55 m along the roof, less one course and the error twice (0.63 m) leaves room for 2 courses a row
+    expect(planRoof(m, FACE, { ...on, distance: 10, tiles }, DAY).tiles!.step).toBeCloseTo(0.66, 6)
+    // 15 m: 2.32 m → 5 courses a row
+    expect(planRoof(m, FACE, { ...on, distance: 15, tiles }, DAY).tiles!.step).toBeCloseTo(1.65, 6)
+  })
+  it('refuses a frame too small to hold a course with the placing error', () => {
+    expect(planRoof(m, FACE, { ...on, distance: 5, tiles: { length: 0.42, spacing: 0.33 } }, DAY).blocks).toContain('tile-close')
   })
 })
 

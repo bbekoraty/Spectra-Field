@@ -107,8 +107,20 @@ export interface Settings {
   topAbove: number
   /** take-off security height above the take-off point; null = route height + TRAVEL_DEFAULT */
   travel: number | null
+  /** turns the whole grid and the aircraft's heading clockwise by this many degrees (after a test flight) */
+  trim: number
+  /**
+   * Tile courses, in metres along the roof: the tile's length and the batten spacing (one course). With them every
+   * course is whole in at least one photo, and the rows step by whole courses from the eave. Null = off.
+   */
+  tiles: { length: number; spacing: number } | null
 }
-export const DEFAULTS: Settings = { lens: 'tele', distance: 15, tilt: 0, pitch: null, topAbove: 0, travel: null }
+export const DEFAULTS: Settings = { lens: 'tele', distance: 15, tilt: 0, pitch: null, topAbove: 0, travel: null, trim: 0, tiles: null }
+/** how far the aircraft can be off along the slope with RTK (hover ±0.1 m) plus the corners tapped on the photo */
+export const PLACE_ERR = 0.15
+/** the frame beyond the eave and the ridge in tile mode, metres along the roof */
+export const TILE_MARGIN = 0.3
+export const MAX_TRIM = 10
 export const OVERLAP = 0.2, MARGIN = 0.3, HOVER_S = 1.5
 /** fixed limits: nobody can switch these off */
 export const MIN_CLEARANCE = 5, MIN_TRAVEL_ABOVE = 2, TRAVEL_DEFAULT = 5, MAX_POINTS = 150, MAX_TILT_WARN = 5, MAX_PITCH = 50, PITCH_DOUBT = 10
@@ -123,7 +135,7 @@ export interface Shot {
   /** metres up the slope from the eave, on the ground plan: of the target and of the camera */
   v: number; vAt: number
 }
-export type Block = 'no-laser' | 'no-rel-alt' | 'no-position' | 'no-camera' | 'corners' | 'order' | 'clearance' | 'travel' | 'empty'
+export type Block = 'no-laser' | 'no-rel-alt' | 'no-position' | 'no-camera' | 'corners' | 'order' | 'clearance' | 'travel' | 'empty' | 'tile-close'
 export type Warn = 'no-rtk' | 'tilted' | 'other-day' | 'many' | 'not-wide' | 'pitch-doubt'
 export interface Plan {
   shots: Shot[]
@@ -144,6 +156,9 @@ export interface Plan {
   eave: { v: number; height: number }; ridge: { v: number; height: number }
   /** the pitch the photo itself suggests if the face is a rectangle (the ridge looks longer when it is nearer), or null */
   pitchSeen: number | null
+  /** tile mode: the course lines on the roof (bottom edge of each course), and how many courses are whole in a photo */
+  courses: Array<[XYZ, XYZ]>
+  tiles: { courses: number; whole: number; step: number; overlap: number } | null
   blocks: Block[]; warns: Warn[]
 }
 
@@ -258,13 +273,17 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
     const height = base + above, travel = s.travel ?? Math.ceil(height + TRAVEL_DEFAULT)
     if (travel < height + MIN_TRAVEL_ABOVE - 1e-9 && !blocks.includes('travel')) blocks.push('travel')
     return { shots: [], heading: 0, gimbalPitch: -90 + s.tilt, height, heightMin: height, roofLevel: base, clearance, travel, frame: [fw, fh], mmPerPx: (fw / lens.px[0]) * 1000,
-      rows: 0, cols: 0, lengthM: 0, seconds: 0, face: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], eave: { v: 0, height: base }, ridge: { v: 0, height: base }, pitchSeen: null, blocks, warns }
+      rows: 0, cols: 0, lengthM: 0, seconds: 0, face: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], eave: { v: 0, height: base }, ridge: { v: 0, height: base }, pitchSeen: null, courses: [], tiles: null, blocks, warns }
   }
   if (!cam || corners.length !== 4) { if (cam && corners.length !== 4) blocks.push('corners'); return empty() }
   const face = layFace(cam, corners, pitch)
   if (typeof face === 'string') { blocks.push(face); return empty() }
-  const { g: [el, er, rr, rl], u, v, spot } = face
-  const sl: Slope = pitch > 0 ? { at: spot, rise: [v[0] * Math.tan(th), v[1] * Math.tan(th)] } : FLAT
+  const { g: [el, er, rr, rl], u: u0, v: v0, spot } = face
+  // the roof itself rises along the corners' v; the grid and the aircraft can be turned by the trim
+  const sl: Slope = pitch > 0 ? { at: spot, rise: [v0[0] * Math.tan(th), v0[1] * Math.tan(th)] } : FLAT
+  const tr = rad(Math.max(-MAX_TRIM, Math.min(MAX_TRIM, s.trim || 0)))
+  const cw = (a: XY): XY => [a[0] * Math.cos(tr) + a[1] * Math.sin(tr), -a[0] * Math.sin(tr) + a[1] * Math.cos(tr)]
+  const u = cw(u0), v = cw(v0)
   const z = (p: XY) => heightOn(sl, p)
   const xyz = (p: XY): XYZ => [p[0], p[1], z(p)]
 
@@ -272,7 +291,22 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
   const q = [el, er, rr, rl].map(uv)
   const vMin = Math.min(...q.map((p) => p[1])), vMax = Math.max(...q.map((p) => p[1]))
   const us = centres(Math.min(...q.map((p) => p[0])), Math.max(...q.map((p) => p[0])), fw)
-  const vs = centres(vMin, vMax, fv)
+  // rows up the slope: centres of frames (on the plan). In tile mode they step by whole courses from the eave, and two
+  // rows overlap by one course plus the placing error twice, so every course is whole in some photo.
+  const cs = Math.cos(th)
+  let vs: number[]
+  let tileInfo: { step: number; overlap: number } | null = null
+  if (s.tiles) {
+    const sp = s.tiles.spacing, need = sp + 2 * PLACE_ERR
+    const step = Math.floor((fh - need) / sp + 1e-9) * sp
+    const S = (vMax - vMin) / cs
+    if (step < sp - 1e-9) { blocks.push('tile-close'); vs = [] }
+    else {
+      const n = Math.max(1, Math.ceil((S + 2 * TILE_MARGIN - fh) / step - 1e-9) + 1)
+      vs = Array.from({ length: n }, (_, r) => vMin + (-TILE_MARGIN + fh / 2 + r * step) * cs)
+      tileInfo = { step, overlap: fh - step }
+    }
+  } else vs = centres(vMin, vMax, fv)
   const world = (a: number, b: number): XY => add(add(el, u, a), v, b)
   const shots: Shot[] = []
   vs.forEach((b, row) => {
@@ -288,12 +322,28 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
         frame: [xyz(world(a - fw / 2, b + fv / 2)), xyz(world(a + fw / 2, b + fv / 2)), xyz(world(a + fw / 2, b - fv / 2)), xyz(world(a - fw / 2, b - fv / 2))] })
     }
   })
-  if (!shots.length) blocks.push('empty')
+  if (!shots.length && !blocks.includes('tile-close')) blocks.push('empty')
   if (shots.length > MAX_POINTS) warns.push('many')
   const hs = shots.map((x) => x.height)
   const height = shots.length ? Math.max(...hs) : base + above, heightMin = shots.length ? Math.min(...hs) : height
   const travel = s.travel ?? Math.ceil(height + TRAVEL_DEFAULT)
   if (travel < height + MIN_TRAVEL_ABOVE - 1e-9) blocks.push('travel')
+  // the course lines, and how many courses lie whole (with the placing error) inside some row's frame
+  const courses: Array<[XYZ, XYZ]> = []
+  let tiles: Plan['tiles'] = null
+  if (s.tiles && tileInfo) {
+    const sp = s.tiles.spacing, S = (vMax - vMin) / cs
+    const uMin = Math.min(...q.map((p) => p[0])), uMax = Math.max(...q.map((p) => p[0]))
+    const N = Math.max(1, Math.ceil((S - s.tiles.length) / sp - 1e-9) + 1)
+    let whole = 0
+    for (let k = 0; k < N; k++) {
+      const b = vMin + k * sp * cs
+      courses.push([xyz(world(uMin, b)), xyz(world(uMax, b))])
+      const lo = k * sp, hi = k === N - 1 ? Math.min(S, lo + s.tiles.length) : lo + sp
+      if (vs.some((c) => { const mid = (c - vMin) / cs; return lo - PLACE_ERR >= mid - fh / 2 - 1e-9 && hi + PLACE_ERR <= mid + fh / 2 + 1e-9 })) whole++
+    }
+    tiles = { courses: N, whole, ...tileInfo }
+  }
   const seen = pitchSeen(cam, corners)
   if (s.pitch != null && seen != null && Math.abs(seen - pitch) > PITCH_DOUBT) warns.push('pitch-doubt')
   const lengthM = shots.slice(1).reduce((sum, x, i) => sum + Math.hypot(x.at[0] - shots[i]!.at[0], x.at[1] - shots[i]!.at[1], x.height - shots[i]!.height), 0)
@@ -302,7 +352,7 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
     frame: [fw, fh], mmPerPx: (fw / lens.px[0]) * 1000, rows: vs.length, cols: us.length,
     lengthM, seconds: Math.round(lengthM / SPEED + shots.length * (HOVER_S + 5)), face: [xyz(el), xyz(er), xyz(rr), xyz(rl)],
     eave: { v: vMin, height: base + Math.min(z(el), z(er)) }, ridge: { v: vMax, height: base + Math.max(z(rr), z(rl)) + (s.pitch == null ? s.topAbove : 0) },
-    pitchSeen: seen, blocks, warns,
+    pitchSeen: seen, courses, tiles, blocks, warns,
   }
 }
 

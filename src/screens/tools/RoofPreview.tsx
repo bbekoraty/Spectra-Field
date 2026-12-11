@@ -50,6 +50,7 @@ export function RoofPreview({ plan, cam, s, photo, size, warns, busy, saved, err
         <section className="stage photoStage previewPhoto">
           <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="xMidYMid meet" role="img" aria-label={t('rrFromAbove')}>
             <image href={photo} width={W} height={H} />
+            {plan.courses.map((c, n) => <path key={`c${n}`} d={`M${P(c[0])}L${P(c[1])}`} stroke="#ffd60a" strokeOpacity={0.8} strokeWidth={1 * k} strokeDasharray={`${4 * k} ${3 * k}`} />)}
             <path d={`M${plan.face.map(P).join('L')}Z`} fill="none" stroke="#4f5bff" strokeWidth={1.6 * k} strokeDasharray={`${6 * k} ${4 * k}`} />
             {plan.shots.map((x, n) => <path key={n} d={`M${x.frame.map(P).join('L')}Z`} fill={n < i ? 'rgba(242,136,75,.22)' : 'rgba(255,255,255,.06)'} stroke="#fff" strokeOpacity={n === i ? 0 : 0.8} strokeWidth={1 * k} />)}
             <path d={`M${plan.shots.map((x) => P(x.target)).join('L')}`} fill="none" stroke="#fff" strokeOpacity={0.55} strokeWidth={1.4 * k} strokeLinejoin="round" />
@@ -89,6 +90,8 @@ export function RoofPreview({ plan, cam, s, photo, size, warns, busy, saved, err
             <div className="kv"><span>{t('rrHeight')}</span><b>{cur.height.toFixed(1)} m{plan.height - plan.heightMin > 0.05 ? ` (${plan.heightMin.toFixed(1)}–${plan.height.toFixed(1)})` : ''}</b></div>
             <div className="kv"><span>{t('rrDistance')}</span><b>{s.distance.toFixed(1)} m · {t('rrNearest')} {plan.clearance.toFixed(1)} m</b></div>
             <div className="kv"><span>{t('rrHeading')}</span><b>{plan.heading.toFixed(0)}° {compass(plan.heading, th)} · gimbal {plan.gimbalPitch.toFixed(0)}°</b></div>
+            {plan.tiles && <div className="kv"><span>{t('rrCourses')}</span><b>{plan.tiles.whole}/{plan.tiles.courses}{plan.tiles.whole === plan.tiles.courses ? ' ✓' : ''}</b></div>}
+            {Math.abs(s.trim) >= 0.05 && <div className="kv"><span>{t('rrTrim')}</span><b>{s.trim > 0 ? '+' : ''}{s.trim.toFixed(1)}°</b></div>}
             <div className="kv"><span>{t('rrAtPoint')}</span><b>{lens.focal35} mm ({(lens.focal35 / 24).toFixed(lens.focal35 % 24 ? 1 : 0)}x) · {HOVER_S} s · {plan.mmPerPx.toFixed(2)} mm/px</b></div>
             {warns.map(([w, key]) => <div key={w} className="banner">{t(key)}</div>)}
             <div className="banner">{t('rrUntested')}</div>

@@ -457,3 +457,5 @@ html.typing { overflow: hidden; }
   .previewBar .rbtn { width: 40px; height: 40px; flex: none; }
   .previewSaved { flex-basis: auto; order: 0; max-width: 40%; }
 }
+.zoomBar { position: absolute; left: 10px; bottom: 10px; z-index: 2; display: flex; align-items: center; gap: 6px; }
+.zoomBar .rbtn { width: 40px; height: 40px; }
