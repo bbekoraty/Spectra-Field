@@ -1,15 +1,15 @@
-import { ChevronLeft, ChevronRight, Download, Eye, HelpCircle, ImagePlus, Pause, Play, X as Close } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, Eye, HelpCircle, ImagePlus, Pause, Play, Plus, X as Close } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useLang, useT, type Key } from '../../lib/i18n'
 import { addRoute, fileName, saveToDevice } from '../../lib/library'
 import { readPhotoMeta, type PhotoMeta } from '../../lib/photoMeta'
-import { FACADE_DEFAULTS, MAX_MARGIN, MIN_FLOOR, facadeKmz, planFacade, type FBlock, type FWarn, type FacadePlan, type FacadeSettings } from '../../lib/facadeRoute'
+import { FACADE_DEFAULTS, MAX_MARGIN, MAX_SPOTS, MIN_FLOOR, facadeKmz, planFacade, type FBlock, type FWarn, type FacadePlan, type FacadeSettings } from '../../lib/facadeRoute'
 import { HOVER_S, LENSES, MIN_CLEARANCE, MIN_TRAVEL_ABOVE } from '../../lib/roofRoute'
 import { compass } from './SunTool'
 import { Stepper } from './RoofRouteTool'
 
 const BLOCK: Record<FBlock, Key> = { 'no-laser': 'frNoLaser', 'no-rel-alt': 'frNoRelAlt', 'no-position': 'frNoPosition', 'no-rtk': 'frNoRtk', 'same-spot': 'frSameSpot', sides: 'frSides', takeoff: 'frTakeoff', clearance: 'frTooClose', travel: 'rrTravelLow', empty: 'frEmpty' }
-const WARN: Record<FWarn, Key> = { 'other-day': 'rrOtherDay', oblique: 'frOblique', uneven: 'frUneven', parts: 'frParts', 'not-wide': 'frNotWide' }
+const WARN: Record<FWarn, Key> = { 'other-day': 'rrOtherDay', oblique: 'frOblique', uneven: 'frUneven', parts: 'frParts', 'not-wide': 'frNotWide', 'off-wall': 'frOffWall' }
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 type Aim = { url: string; name: string; meta: PhotoMeta }
 
@@ -29,14 +29,14 @@ function Front({ plan, at }: { plan: FacadePlan; at?: number }) {
         <path d={`M0 ${Y(floor)}H${VW}`} stroke="#ff6b60" strokeWidth={1} strokeDasharray="5 4" />
         <text x={VW - 4} y={Y(floor) - 3} textAnchor="end" fontSize={9} fill="#ff8a80" stroke="#1d1f1e" strokeWidth={3} paintOrder="stroke">{t('frFloor')} {floor.toFixed(1)} m</text>
       </>}
-      <rect x={X(plan.left)} y={Y(plan.top)} width={(plan.right - plan.left) * k} height={(plan.top - plan.bottom) * k} fill="rgba(79,91,255,.14)" stroke="#8088ff" strokeWidth={1.2} strokeDasharray="6 4" />
+      <path d={`M${X(plan.left)} ${Y(plan.bottom)}L${plan.edge.map((p) => `${X(p.u).toFixed(1)} ${Y(p.z).toFixed(1)}`).join('L')}L${X(plan.right)} ${Y(plan.bottom)}Z`} fill="rgba(79,91,255,.14)" stroke="#8088ff" strokeWidth={1.2} strokeDasharray="6 4" />
       {plan.photos.map((p, n) => <rect key={n} x={X(p.u - p.half[0])} y={Y(p.z + p.half[1])} width={p.half[0] * 2 * k} height={p.half[1] * 2 * k}
         fill={at != null && n < at ? 'rgba(242,136,75,.22)' : 'rgba(255,255,255,.07)'} stroke="#fff" strokeOpacity={0.75} strokeWidth={0.7} />)}
       <path d={`M${plan.photos.map((p) => `${X(p.u).toFixed(1)} ${Y(p.z).toFixed(1)}`).join('L')}`} fill="none" stroke={at == null ? '#f2884b' : '#fff'} strokeOpacity={at == null ? 1 : 0.5} strokeWidth={1.3} strokeLinejoin="round" />
       {at != null && at > 0 && <path d={`M${plan.photos.slice(0, at + 1).map((p) => `${X(p.u).toFixed(1)} ${Y(p.z).toFixed(1)}`).join('L')}`} fill="none" stroke="#f2884b" strokeWidth={1.8} strokeLinejoin="round" />}
       {plan.spots.map((sp, n) => <g key={n}>
         <circle cx={X(sp.u)} cy={Y(sp.z)} r={8} fill="#4f5bff" stroke="#fff" strokeWidth={1.5} />
-        <text x={X(sp.u)} y={Y(sp.z) + 3.2} textAnchor="middle" fontSize={9} fontWeight={600} fill="#fff">{n + 1}</text>
+        <text x={X(sp.u)} y={Y(sp.z) + 3.2} textAnchor="middle" fontSize={9} fontWeight={600} fill="#fff">{sp.n + 1}</text>
       </g>)}
       {cur ? <>
         <rect x={X(cur.u - cur.half[0])} y={Y(cur.z + cur.half[1])} width={cur.half[0] * 2 * k} height={cur.half[1] * 2 * k} fill="rgba(242,136,75,.3)" stroke="#f2884b" strokeWidth={2} />
@@ -141,7 +141,7 @@ function Preview({ plan, s, warns, busy, saved, error, onExport, onClose }: { pl
 export function FacadeRouteTool() {
   const t = useT()
   const th = useLang() === 'th'
-  const [aims, setAims] = useState<[Aim | null, Aim | null]>([null, null])
+  const [aims, setAims] = useState<Array<Aim | null>>([null, null])
   const [s, setS] = useState<FacadeSettings>(FACADE_DEFAULTS)
   const [name, setName] = useState('')
   const [help, setHelp] = useState(false)
@@ -150,18 +150,23 @@ export function FacadeRouteTool() {
   const [saved, setSaved] = useState<string | null>(null)
   const [preview, setPreview] = useState(false)
   const set = (p: Partial<FacadeSettings>) => { setSaved(null); setS((x) => ({ ...x, ...p })) }
-  const plan = useMemo(() => planFacade(aims[0]?.meta ?? null, aims[1]?.meta ?? null, s), [aims, s])
-  const both = !!aims[0] && !!aims[1]
+  const plan = useMemo(() => planFacade(aims.map((a) => a?.meta ?? null), s), [aims, s])
+  const got = aims.filter(Boolean).length, both = got >= 2
   const ready = both && !plan.blocks.length && plan.shots.length > 0
   const warnText = plan.warns.map((w) => t(WARN[w]).replace('{n}', String(plan.parts.length)))
 
-  const pick = async (slot: 0 | 1, file: File) => {
+  const pick = async (slot: number, file: File) => {
     setError(null); setSaved(null)
     try {
       const meta = await readPhotoMeta(file)
-      setAims((a) => { const next: [Aim | null, Aim | null] = [a[0], a[1]]; if (next[slot]) URL.revokeObjectURL(next[slot]!.url); next[slot] = { url: URL.createObjectURL(file), name: file.name, meta }; return next })
+      setAims((a) => { const next = [...a]; if (next[slot]) URL.revokeObjectURL(next[slot]!.url); next[slot] = { url: URL.createObjectURL(file), name: file.name, meta }; return next })
       set({ travel: null })
     } catch { setError(t('cantRead')) }
+  }
+  const drop = (slot: number) => {
+    setSaved(null)
+    setAims((a) => { if (a[slot]) URL.revokeObjectURL(a[slot]!.url); const next = a.filter((_, i) => i !== slot); while (next.length < 2) next.push(null); return next })
+    set({ travel: null })
   }
   const send = async () => {
     if (!ready) return
@@ -179,20 +184,25 @@ export function FacadeRouteTool() {
     } catch (e) { setError(e instanceof Error ? e.message : String(e)) } finally { setBusy(false) }
   }
 
+  // the two top corners, then one more slot at a time for an apex or any other turn of the top edge
+  const shown = aims.every(Boolean) && aims.length < MAX_SPOTS ? [...aims, null] : aims
   const slots = (
     <div className="aimRow">
-      {([0, 1] as const).map((n) => (
-        <label key={n} className="aim">
-          {aims[n] ? <><img src={aims[n]!.url} alt={aims[n]!.name} /><span className="cross" /></> : <><ImagePlus size={24} /></>}
-          <span className="pill ink">{t('frCorner')} {n + 1}</span>
-          <input type="file" accept="image/jpeg" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void pick(n, f); e.target.value = '' }} />
-        </label>
+      {shown.map((aim, n) => (
+        <div key={n} className="thumb">
+          <label className="aim">
+            {aim ? <><img src={aim.url} alt={aim.name} /><span className="cross" /></> : n < 2 ? <ImagePlus size={24} /> : <><Plus size={22} /><span>{t('frMore')}</span></>}
+            {(aim || n < 2) && <span className="pill ink">{n < 2 ? `${t('frCorner')} ${n + 1}` : n + 1}</span>}
+            <input type="file" accept="image/jpeg" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void pick(n, f); e.target.value = '' }} />
+          </label>
+          {aim && <button aria-label={`${t('clear')} ${n + 1}`} onClick={() => drop(n)}><Close size={14} /></button>}
+        </div>
       ))}
     </div>
   )
   const helpCard = help && (
     <section className="card helpCard">
-      <ol>{(['frHelp1', 'frHelp2', 'frHelp3', 'frHelp4', 'frHelp5'] as Key[]).map((x) => <li key={x}>{t(x)}</li>)}</ol>
+      <ol>{(['frHelp1', 'frHelp2', 'frHelp6', 'frHelp3', 'frHelp4', 'frHelp5'] as Key[]).map((x) => <li key={x}>{t(x)}</li>)}</ol>
     </section>
   )
   if (!both) {
@@ -225,8 +235,8 @@ export function FacadeRouteTool() {
             <button className="help" aria-label={t('rrHow')} aria-expanded={help} onClick={() => setHelp(!help)}><HelpCircle size={18} /></button></div>
           {slots}
           <div className="kv"><span>{t('frWidth')}</span><b>{plan.width ? `${plan.width.toFixed(2)} m` : '—'}</b></div>
-          <div className="kv"><span>{t('frTop')}</span><b>{plan.width ? `${plan.spots[0].z.toFixed(1)} · ${plan.spots[1].z.toFixed(1)} m` : '—'}</b></div>
-          <div className="kv"><span>RTK fix</span><b>{aims.every((a) => a?.meta.rtkFlag === 50) ? '✓ ✓' : '—'}</b></div>
+          <div className="kv"><span>{t('frTop')}</span><b>{plan.spots.length ? `${plan.spots.map((p) => p.z.toFixed(1)).join(' · ')} m` : '—'}</b></div>
+          <div className="kv"><span>RTK fix</span><b>{aims.filter(Boolean).map((a) => (a!.meta.rtkFlag === 50 ? '✓' : '✗')).join(' ')}</b></div>
         </section>
         {helpCard}
         <section className="card">

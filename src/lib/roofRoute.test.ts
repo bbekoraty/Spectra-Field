@@ -245,6 +245,30 @@ describe('heading trim and tile courses', () => {
   })
 })
 
+describe('faces that are not rectangles', () => {
+  const m = meta({ gimbalRoll: 0, gimbalYaw: 0, flightYaw: 0 })
+  const cam = cameraOf(m)!
+  const px = (g: [number, number][]) => g.map((p) => toPhoto(cam, p)) as Px[]
+  const RECT = px([[-5, -2], [5, -2], [5, 2], [-5, 2]])
+  const TRAP = px([[-5, -2], [5, -2], [2, 2], [-2, 2]])          // a hip roof's long face
+  const TRI = px([[-5, -2], [5, -2], [0.1, 2], [-0.1, 2]])       // a hip end: both ridge corners at the apex
+  const s = { ...DEFAULTS, distance: 8 }
+  it('a trapezoid and a triangle are flown without the frames that miss the face', () => {
+    const r = planRoof(m, RECT, s, DAY), t = planRoof(m, TRAP, s, DAY), a = planRoof(m, TRI, s, DAY)
+    for (const p of [r, t, a]) expect(p.blocks).toEqual([])
+    expect(t.shots.length).toBeLessThan(r.shots.length)
+    expect(a.shots.length).toBeLessThan(t.shots.length)
+    expect(a.heading).toBeCloseTo(r.heading, 3)
+    const count = (p: typeof r, row: number) => p.shots.filter((x) => x.row === row).length
+    expect(count(t, t.rows - 1)).toBeLessThan(count(t, 0))
+    // every spot of the trapezoid is in some frame
+    const [fw, fh] = t.frame
+    for (let v = -1.95; v < 2; v += 0.3) { const half = 5 - (3 * (v + 2)) / 4; for (let u = -half + 0.05; u < half; u += 0.4) {
+      expect(t.shots.some((x) => Math.abs(x.target[0] - u) <= fw / 2 + 1e-6 && Math.abs(x.target[1] - v) <= fh / 2 + 1e-6), `u ${u.toFixed(2)} v ${v.toFixed(2)}`).toBe(true)
+    } }
+  })
+})
+
 describe('heading from a reference photo, or by hand', () => {
   const m = meta({ gimbalRoll: 0, gimbalYaw: 0, flightYaw: 0 })
   const cam = cameraOf(m)!

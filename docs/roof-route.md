@@ -153,6 +153,11 @@ Checked on real M4T files (11 Dec 2026, RTK fix, stand points 7–17 m away, aim
 corners agreed within about 0.1 m between stand points; laser spots aimed at the bottom corners fell 1–1.3 m in front
 of the wall (ground, cars). So the bottom is a height above take-off, not an aimed spot.
 
+- A gable, or any top that is not level: more photos (5 at most) aimed at the apex and at every turn of the top edge.
+  The two spots furthest apart give the wall's line; all spots joined left to right are the top edge, and only frames
+  with some wall in them are flown. A spot more than 0.5 m off the line is flagged.
+- Roof faces that are not rectangles (a hip roof's trapezoid; a hip end, with both ridge corners tapped at the apex)
+  were already flown without the frames that miss the face; tests now hold that.
 - Settings: lens, distance to the wall (5–40 m), how far anything sticks out in front of the aimed line, margin
   (left, right, top), cover down to, lowest flying height, travel height.
 - Fixed: 5 m from whatever sticks out most; no export without an RTK fix in both photos or without the laser; lowest

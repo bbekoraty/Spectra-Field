@@ -1,10 +1,11 @@
 /*
- * A close-up photo route up and down one wall, from two photos aimed at the wall's two top corners.
+ * A close-up photo route up and down one wall, from photos aimed along the wall's top edge.
  *
- * The pilot hovers in front of the wall and takes two photos with the centre of the screen (where the laser range
- * finder points) on the top-left and on the top-right of the part to cover. Each file gives the spot the laser hit.
- * The two spots give the wall's line on the map, its width, the height of its top and the direction that faces it
- * squarely. The bottom is not aimed at: what stands at the foot of a wall catches the laser first. It is a height
+ * The pilot hovers in front of the wall and takes photos with the centre of the screen (where the laser range finder
+ * points) on the top edge of the part to cover: its two top corners, and for a gable or any top that is not level
+ * every point where the edge turns (the apex), up to MAX_SPOTS. Each file gives the spot the laser hit. The two
+ * outermost spots give the wall's line on the map, its width and the direction that faces it squarely; all the spots,
+ * joined from left to right, are the top edge. The bottom is not aimed at: what stands at the foot of a wall catches the laser first. It is a height
  * above the take-off point instead. The route is written as a DJI WPML file (.kmz) for DJI Pilot 2. This app never
  * flies the aircraft.
  *
@@ -44,7 +45,10 @@ const FLOOR_JOIN = 0.6
 const SAME_TAKEOFF = 0.5
 
 export type FBlock = 'no-laser' | 'no-rel-alt' | 'no-position' | 'no-rtk' | 'same-spot' | 'sides' | 'takeoff' | 'clearance' | 'travel' | 'empty'
-export type FWarn = 'other-day' | 'oblique' | 'uneven' | 'parts' | 'not-wide'
+export type FWarn = 'other-day' | 'oblique' | 'uneven' | 'parts' | 'not-wide' | 'off-wall'
+export const MAX_SPOTS = 5
+/** a spot between the two outermost ones this far in front of or behind their line is not on the same wall */
+const OFF_WALL = 0.5
 
 /** one photo: where its centre falls on the wall (u along the wall from the left spot, z above take-off) */
 export interface FPhoto { u: number; z: number; row: number; col: number; point: number; pitch: number; half: [number, number] }
@@ -54,9 +58,11 @@ export interface FacadePlan extends WpPlan {
   photos: FPhoto[]
   /** where the points' metres are counted from: the first photo's laser spot */
   origin: { lat: number; lon: number }
-  /** the two laser spots, left and right as seen facing the wall: metres along the wall and above take-off */
-  spots: [{ u: number; z: number }, { u: number; z: number }]
-  /** the part covered: along the wall and in height above take-off */
+  /** the laser spots from left to right as seen facing the wall: metres along the wall and above take-off; `n` = which photo */
+  spots: Array<{ u: number; z: number; n: number }>
+  /** the top edge of the part covered (the spots raised by the margin and carried out to both sides), left to right */
+  edge: Array<{ u: number; z: number }>
+  /** the part covered: along the wall and in height above take-off (`top` = the highest point of the edge) */
   left: number; right: number; top: number; bottom: number
   width: number
   frame: [number, number]; mmPerPx: number
@@ -88,76 +94,92 @@ export function cover(lo: number, hi: number, size: number): number[] {
 /** height of the laser spot above the take-off point */
 const spotHeight = (m: PhotoMeta) => m.relAlt! - (m.absAlt! - m.lrfAbsAlt!)
 
-export function planFacade(a: PhotoMeta | null, b: PhotoMeta | null, s: FacadeSettings, now = new Date()): FacadePlan {
+export function planFacade(all: Array<PhotoMeta | null>, s: FacadeSettings, now = new Date()): FacadePlan {
   const blocks: FBlock[] = [], warns: FWarn[] = []
   const lens = LENSES.find((l) => l.key === s.lens)!
   const fpx = (lens.focal35 * Math.hypot(...lens.px)) / DIAG_35
   const frame: [number, number] = [(s.distance * lens.px[0]) / fpx, (s.distance * lens.px[1]) / fpx]
   const none = (): FacadePlan => ({
     shots: [], photos: [], heading: 0, gimbalPitch: 0, height: 0, heightMin: 0, travel: 0, lengthM: 0, seconds: 0, manualYaw: false,
-    origin: { lat: 0, lon: 0 }, spots: [{ u: 0, z: 0 }, { u: 0, z: 0 }], left: 0, right: 0, top: 0, bottom: s.bottom, width: 0,
+    origin: { lat: 0, lon: 0 }, spots: [], edge: [], left: 0, right: 0, top: 0, bottom: s.bottom, width: 0,
     frame, mmPerPx: (frame[0] / lens.px[0]) * 1000, rows: 0, cols: 0, clearance: s.distance - s.proud, stand: [], parts: [], blocks, warns,
   })
-  if (!a || !b) return none()
-  const both = [a, b]
-  if (both.some((m) => !m.lrfOk || m.lrfLat == null || m.lrfLon == null || m.lrfAbsAlt == null)) blocks.push('no-laser')
-  if (both.some((m) => m.relAlt == null || m.absAlt == null)) blocks.push('no-rel-alt')
-  if (both.some((m) => m.lat == null || m.lon == null)) blocks.push('no-position')
+  const ms = all.filter((m): m is PhotoMeta => !!m).slice(0, MAX_SPOTS)
+  if (ms.length < 2) return none()
+  if (ms.some((m) => !m.lrfOk || m.lrfLat == null || m.lrfLon == null || m.lrfAbsAlt == null)) blocks.push('no-laser')
+  if (ms.some((m) => m.relAlt == null || m.absAlt == null)) blocks.push('no-rel-alt')
+  if (ms.some((m) => m.lat == null || m.lon == null)) blocks.push('no-position')
   // near a wall the position is what keeps the aircraft off it: without a fix there is no route
-  if (both.some((m) => m.rtkFlag !== 50)) blocks.push('no-rtk')
+  if (ms.some((m) => m.rtkFlag !== 50)) blocks.push('no-rtk')
   if (blocks.length) return none()
-  if (both.some((m) => m.takenAt && !sameDay(new Date(m.takenAt), now))) warns.push('other-day')
-  if (both.some((m) => m.imageSource && m.imageSource !== 'WideCamera')) warns.push('not-wide')
-  if (Math.abs((a.absAlt! - a.relAlt!) - (b.absAlt! - b.relAlt!)) > SAME_TAKEOFF) blocks.push('takeoff')
+  if (ms.some((m) => m.takenAt && !sameDay(new Date(m.takenAt), now))) warns.push('other-day')
+  if (ms.some((m) => m.imageSource && m.imageSource !== 'WideCamera')) warns.push('not-wide')
+  const levels = ms.map((m) => m.absAlt! - m.relAlt!)
+  if (Math.max(...levels) - Math.min(...levels) > SAME_TAKEOFF) blocks.push('takeoff')
 
   // metres east / north of the first photo's laser spot
-  const lat0 = a.lrfLat!, lon0 = a.lrfLon!
-  const B = toXY(lat0, lon0, b.lrfLat!, b.lrfLon!), W = Math.hypot(B[0], B[1])
+  const lat0 = ms[0]!.lrfLat!, lon0 = ms[0]!.lrfLon!
+  const hit = ms.map((m) => toXY(lat0, lon0, m.lrfLat!, m.lrfLon!)), cams = ms.map((m) => toXY(lat0, lon0, m.lat!, m.lon!))
+  // the wall's line runs through the two spots furthest apart
+  let ia = 0, ib = 1, W = 0
+  for (let i = 0; i < hit.length; i++) for (let j = i + 1; j < hit.length; j++) { const d = Math.hypot(hit[j]![0] - hit[i]![0], hit[j]![1] - hit[i]![1]); if (d > W) { W = d; ia = i; ib = j } }
   if (W < 1) { blocks.push('same-spot'); return none() }
-  let along: XY = [B[0] / W, B[1] / W]
-  const cams = both.map((m) => toXY(lat0, lon0, m.lat!, m.lon!))
-  // which side of the wall's line the aircraft stood on: +1 = to the left of a → b
-  const side = cams.map((c) => Math.sign(along[0] * c[1] - along[1] * c[0]))
-  if (side[0] === 0 || side[0] !== side[1]) { blocks.push('sides'); return none() }
+  const A = hit[ia]!, B = hit[ib]!
+  let along: XY = [(B[0] - A[0]) / W, (B[1] - A[1]) / W]
+  // which side of the wall's line the aircraft stood on: +1 = to the left of A → B
+  const side = cams.map((c) => Math.sign(along[0] * (c[1] - A[1]) - along[1] * (c[0] - A[0])))
+  if (side[0] === 0 || side.some((x) => x !== side[0])) { blocks.push('sides'); return none() }
   // out of the wall, towards the aircraft; facing the wall, "along" must run from left to right
   const out: XY = side[0]! > 0 ? [-along[1], along[0]] : [along[1], -along[0]]
   const face: XY = [-out[0], -out[1]]
-  let first = a, second = b, origin: XY = [0, 0]
-  if (along[0] * face[1] - along[1] * face[0] < 0) { along = [-along[0], -along[1]]; first = b; second = a; origin = B }   // a was the right-hand spot
-  const zL = spotHeight(first), zR = spotHeight(second)
-  if (Math.abs(zL - zR) > 1) warns.push('uneven')
+  let origin = A
+  if (along[0] * face[1] - along[1] * face[0] < 0) { along = [-along[0], -along[1]]; origin = B }   // A was the right-hand spot
+  const rel = (p: XY) => { const r: XY = [p[0] - origin[0], p[1] - origin[1]]; return { u: r[0] * along[0] + r[1] * along[1], out: r[0] * out[0] + r[1] * out[1] } }
+  const placed = ms.map((m, n) => ({ ...rel(hit[n]!), z: spotHeight(m), n }))
+  if (placed.some((x) => Math.abs(x.out) > OFF_WALL)) warns.push('off-wall')
+  const spots = placed.map(({ u, z, n }) => ({ u, z, n })).sort((p, q) => p.u - q.u)
+  if (spots.length === 2 && Math.abs(spots[0]!.z - spots[1]!.z) > 1) warns.push('uneven')
   // how squarely the laser met the wall: a glancing shot stretches the spot and the compass error with it
-  for (let i = 0; i < 2; i++) {
-    const c = cams[i]!, t = i === 0 ? [0, 0] : B, v: XY = [c[0] - t[0]!, c[1] - t[1]!], d = Math.hypot(v[0], v[1])
-    if (d > 0 && Math.abs(v[0] * out[0] + v[1] * out[1]) / d < Math.cos(rad(60))) { warns.push('oblique'); break }
-  }
+  if (cams.some((c, i) => { const v: XY = [c[0] - hit[i]![0], c[1] - hit[i]![1]], d = Math.hypot(v[0], v[1]); return d > 0 && Math.abs(v[0] * out[0] + v[1] * out[1]) / d < Math.cos(rad(60)) })) warns.push('oblique')
 
   const margin = Math.max(0, Math.min(MAX_MARGIN, s.margin))
-  const left = -margin, right = W + margin, top = Math.max(zL, zR) + margin, bottom = s.bottom
+  const left = -margin, right = W + margin, bottom = s.bottom
+  // the top edge: the spots joined left to right, raised by the margin, level beyond the outermost two
+  const edge = [{ u: left, z: spots[0]!.z + margin }, ...spots.map((p) => ({ u: p.u, z: p.z + margin })), { u: right, z: spots.at(-1)!.z + margin }]
+  const edgeAt = (u: number) => { for (let i = 1; i < edge.length; i++) { const p = edge[i - 1]!, q = edge[i]!; if (u <= q.u || i === edge.length - 1) return q.u - p.u < 1e-9 ? Math.max(p.z, q.z) : p.z + ((q.z - p.z) * (Math.min(q.u, Math.max(p.u, u)) - p.u)) / (q.u - p.u) } return edge[0]!.z }
+  /** the highest the edge gets between two places along the wall */
+  const edgeOver = (u0: number, u1: number) => { const a = Math.max(left, u0), b = Math.min(right, u1); return a > b ? -Infinity : Math.max(edgeAt(a), edgeAt(b), ...edge.filter((p) => p.u > a && p.u < b).map((p) => p.z)) }
+  const top = Math.max(...edge.map((p) => p.z))
   const clearance = s.distance - s.proud
   if (clearance < MIN_CLEARANCE - 1e-9) blocks.push('clearance')
   const floor = Math.max(MIN_FLOOR, s.floor)
-  const stand = cams.map((c, i) => { const r: XY = [c[0] - origin[0], c[1] - origin[1]]; return { u: r[0] * along[0] + r[1] * along[1], out: r[0] * out[0] + r[1] * out[1], z: both[i]!.relAlt! } })
-  const base = { origin: { lat: lat0, lon: lon0 }, spots: [{ u: 0, z: zL }, { u: W, z: zR }] as FacadePlan['spots'], left, right, top, bottom, width: W, clearance, stand }
+  const stand = cams.map((c, i) => ({ ...rel(c), z: ms[i]!.relAlt! }))
+  const base = { origin: { lat: lat0, lon: lon0 }, spots, edge, left, right, top, bottom, width: W, clearance, stand }
   if (top - bottom < 0.2) { blocks.push('empty'); return { ...none(), ...base } }
 
   const us = cover(left, right, frame[0]), zs = cover(bottom, top, frame[1]).reverse()   // from the top row down
   const [fw, fh] = frame
+  // a frame is flown only where some of the wall is in it: under a gable the upper rows are short
+  const wanted = (u: number, z: number) => z - fh / 2 < edgeOver(u - fw / 2, u + fw / 2) - 0.02
   const high = zs.filter((z) => z >= floor + FLOOR_JOIN), low = zs.filter((z) => z < floor + FLOOR_JOIN)
   const where = (u: number): XY => [origin[0] + along[0] * u + out[0] * s.distance, origin[1] + along[1] * u + out[1] * s.distance]
   const shots: FPoint[] = [], photos: FPhoto[] = []
   const lanes = [...high.map((z) => ({ height: z, zs: [z] })), ...(low.length ? [{ height: floor, zs: low }] : [])]
-  lanes.forEach((lane, r) => {
-    const cols = us.map((u, c) => ({ u, c }))
-    if (r % 2 === 1) cols.reverse()
-    cols.forEach(({ u, c }, n) => {
+  let flown = 0
+  for (const lane of lanes) {
+    const cols = us.map((u, c) => ({ u, c, zs: lane.zs.filter((z) => wanted(u, z)) })).filter((x) => x.zs.length)
+    if (!cols.length) continue
+    if (flown % 2 === 1) cols.reverse()
+    cols.forEach(({ u, c, zs: mine }, n) => {
       // at a point with several photos the gimbal goes down at one point and back up at the next
-      const zs = n % 2 === 1 ? [...lane.zs].reverse() : lane.zs
-      const pitches = zs.map((z) => deg(Math.atan2(z - lane.height, s.distance)))
-      zs.forEach((z, k) => { const stretch = 1 / Math.cos(rad(pitches[k]!)); photos.push({ u, z, row: r + lane.zs.indexOf(z), col: c, point: shots.length, pitch: pitches[k]!, half: [(fw / 2) * stretch, (fh / 2) * stretch * stretch] }) })
-      shots.push({ at: where(u), height: lane.height, row: r, pitch: pitches[0]!, more: pitches.slice(1), u })
+      const order = n % 2 === 1 ? [...mine].reverse() : mine
+      const pitches = order.map((z) => deg(Math.atan2(z - lane.height, s.distance)))
+      order.forEach((z, k) => { const stretch = 1 / Math.cos(rad(pitches[k]!)); photos.push({ u, z, row: zs.indexOf(z), col: c, point: shots.length, pitch: pitches[k]!, half: [(fw / 2) * stretch, (fh / 2) * stretch * stretch] }) })
+      shots.push({ at: where(u), height: lane.height, row: flown, pitch: pitches[0]!, more: pitches.slice(1), u })
     })
-  })
+    flown++
+  }
+  if (!shots.length) { blocks.push('empty'); return { ...none(), ...base } }
   const height = Math.max(...shots.map((x) => x.height)), heightMin = Math.min(...shots.map((x) => x.height))
   const travel = s.travel ?? Math.ceil(height + TRAVEL_DEFAULT)
   if (travel < height + MIN_TRAVEL_ABOVE - 1e-9) blocks.push('travel')
