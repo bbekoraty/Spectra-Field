@@ -115,6 +115,18 @@ and the warnings once more.
   Test panel (8 courses of 42 cm tiles on 33 cm battens, 25°): 15 m → 8 shots, 5 courses a row; 12 m → 15 shots;
   10 m → 20 shots, 0.25 mm/px; 8 m → 48 shots; 5 m is refused.
 
+## Heading: from a reference photo, or by hand
+
+- Lock heading from a reference photo (the main way): one zoomed photo taken over the roof, not aimed. The app reads
+  the direction the camera faced from the file (gimbal yaw, 0.1°) and how far the tile joints are turned in the photo,
+  adds them, and takes the nearest of the four line directions to what the corners gave. The aircraft and the grid
+  turn to it; the trim still adds. A photo more than 10° from the corners is not used (warning).
+  Not known yet: how steady the aircraft's compass heading is between the reference photo and the route.
+- By hand at the first point (a switch, **not tested**): every waypoint is written with heading mode `manually`; the
+  first point has a `rotateYaw` to the planned heading and a 25 s hover for the pilot to turn the aircraft; nothing
+  turns it afterwards. From DJI's WPML reference only; whether Pilot 2 and the M4T let the pilot yaw during that
+  hover has to be seen in flight. This form adds elements Pilot 2's own export did not have (`rotateYaw`).
+
 ## Heights and speeds (why these values)
 
 - 15 m with the 168 mm lens (7× in Pilot 2): 3.1 × 2.3 m per photo, 0.38 mm/px. 10–12 m gives 0.25–0.30 mm/px for

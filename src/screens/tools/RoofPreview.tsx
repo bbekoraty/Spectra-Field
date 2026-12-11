@@ -1,7 +1,7 @@
 import { ChevronLeft, ChevronRight, Download, Pause, Play, X as Close } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useLang, useT, type Key } from '../../lib/i18n'
-import { HOVER_S, LENSES, toPhoto, type Camera, type Plan, type Settings, type Warn } from '../../lib/roofRoute'
+import { HOVER_S, LENSES, MANUAL_WAIT_S, toPhoto, type Camera, type Plan, type Settings, type Warn } from '../../lib/roofRoute'
 import { compass } from './SunTool'
 
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
@@ -91,6 +91,8 @@ export function RoofPreview({ plan, cam, s, photo, size, warns, busy, saved, err
             <div className="kv"><span>{t('rrDistance')}</span><b>{s.distance.toFixed(1)} m · {t('rrNearest')} {plan.clearance.toFixed(1)} m</b></div>
             <div className="kv"><span>{t('rrHeading')}</span><b>{plan.heading.toFixed(0)}° {compass(plan.heading, th)} · gimbal {plan.gimbalPitch.toFixed(0)}°</b></div>
             {plan.tiles && <div className="kv"><span>{t('rrCourses')}</span><b>{plan.tiles.whole}/{plan.tiles.courses}{plan.tiles.whole === plan.tiles.courses ? ' ✓' : ''}</b></div>}
+            {plan.lockTurn != null && <div className="kv"><span>{t('rrLock')}</span><b>{plan.lockTurn >= 0 ? '+' : ''}{plan.lockTurn.toFixed(1)}°</b></div>}
+            {s.manualYaw && <div className="banner">{t('rrManualNote').replace('{s}', String(MANUAL_WAIT_S))}</div>}
             {Math.abs(s.trim) >= 0.05 && <div className="kv"><span>{t('rrTrim')}</span><b>{s.trim > 0 ? '+' : ''}{s.trim.toFixed(1)}°</b></div>}
             <div className="kv"><span>{t('rrAtPoint')}</span><b>{lens.focal35} mm ({(lens.focal35 / 24).toFixed(lens.focal35 % 24 ? 1 : 0)}x) · {HOVER_S} s · {plan.mmPerPx.toFixed(2)} mm/px</b></div>
             {warns.map(([w, key]) => <div key={w} className="banner">{t(key)}</div>)}

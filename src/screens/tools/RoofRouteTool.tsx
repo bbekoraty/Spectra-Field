@@ -1,9 +1,9 @@
-import { Eye, HelpCircle, ImagePlus, Maximize, Minus, Plus, RotateCcw, ScanLine, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
+import { Compass, Eye, HelpCircle, ImagePlus, Maximize, Minus, Plus, RotateCcw, ScanLine, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import { useLang, useT, type Key } from '../../lib/i18n'
 import { addRoute, fileName, saveToDevice } from '../../lib/library'
 import { readPhotoMeta, type PhotoMeta } from '../../lib/photoMeta'
-import { DEFAULTS, MAX_PITCH, MAX_TRIM, MIN_CLEARANCE, MIN_TRAVEL_ABOVE, cameraOf, photoHeading, planRoof, roofKmz, roofLevel, toPhoto, type Block, type Px, type Settings, type Warn } from '../../lib/roofRoute'
+import { DEFAULTS, MANUAL_WAIT_S, MAX_PITCH, MAX_TRIM, MIN_CLEARANCE, MIN_TRAVEL_ABOVE, cameraOf, photoHeading, planRoof, roofKmz, roofLevel, toPhoto, type Block, type Px, type Settings, type Warn } from '../../lib/roofRoute'
 import { combine, photoAngle } from '../../lib/tileAngle'
 import { fmtDate } from '../../lib/geo'
 import { compass } from './SunTool'
@@ -11,7 +11,7 @@ import { RoofPreview } from './RoofPreview'
 
 const CORNER: Key[] = ['rrEaveL', 'rrEaveR', 'rrRidgeR', 'rrRidgeL']
 const BLOCK: Record<Block, Key> = { 'no-laser': 'rrNoLaser', 'no-rel-alt': 'rrNoRelAlt', 'no-position': 'rrNoPosition', 'no-camera': 'rrNoCamera', corners: 'rrBadCorners', order: 'rrBadOrder', clearance: 'rrTooClose', travel: 'rrTravelLow', empty: 'rrBadCorners', 'tile-close': 'rrTileClose' }
-const WARN: Record<Warn, Key> = { 'no-rtk': 'rrNoRtk', tilted: 'rrTilted', 'other-day': 'rrOtherDay', many: 'rrMany', 'not-wide': 'rrNotWide', 'pitch-doubt': 'rrPitchDoubt' }
+const WARN: Record<Warn, Key> = { 'no-rtk': 'rrNoRtk', tilted: 'rrTilted', 'other-day': 'rrOtherDay', many: 'rrMany', 'not-wide': 'rrNotWide', 'pitch-doubt': 'rrPitchDoubt', 'lock-far': 'rrLockFar' }
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
 /** A number changed by − / + only, so the remote's keyboard is never needed. */
@@ -44,6 +44,7 @@ export function RoofRouteTool() {
   const [busy, setBusy] = useState(false)
   const [saved, setSaved] = useState<string | null>(null)
   const [preview, setPreview] = useState(false)
+  const [ref, setRef] = useState<{ yaw: number; angle: number; name: string } | 'busy' | 'error' | null>(null)
   const [measured, setMeasured] = useState<{ angle: number; spread: number; n: number; weak: boolean } | 'busy' | 'error' | null>(null)
   // the part of the photo on screen (zoomed in), in photo pixels; null = the whole photo
   const [vb, setVb] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
@@ -59,7 +60,7 @@ export function RoofRouteTool() {
       const meta = await readPhotoMeta(file)
       if (!meta.width || !meta.height) throw new Error('size')
       setPhoto({ url: URL.createObjectURL(file), name: file.name, meta })
-      setCorners([]); setS(DEFAULTS); setVb(null); setMeasured(null)
+      setCorners([]); setS(DEFAULTS); setVb(null); setMeasured(null); setRef(null)
       setName(`Roof ${file.name.replace(/\.[^.]+$/, '').replace(/^DJI_/, '').slice(0, 14)}`)
     } catch { setError(t('rrNotDji')) }
   }
@@ -160,6 +161,21 @@ export function RoofRouteTool() {
   }
   const wheel = (e: React.WheelEvent) => { zoomAt(e.deltaY < 0 ? 1.25 : 0.8, e.clientX, e.clientY) }
 
+  /**
+   * One reference close-up taken over this roof: the direction its camera faced (from the file) plus how far the tile
+   * joints are turned in it is the true direction of the tile lines; the route's heading is locked to it.
+   */
+  const lockFrom = async (file: File) => {
+    setRef('busy')
+    try {
+      const [m, a] = await Promise.all([readPhotoMeta(file), photoAngle(file)])
+      const yaw = photoHeading(m)
+      if (yaw == null || a.strength < 0.15) { setRef('error'); return }
+      setRef({ yaw, angle: a.angle, name: file.name })
+      set({ lock: yaw + a.angle, trim: 0 })
+    } catch { setRef('error') }
+  }
+
   /** close-up photos from a flight of this route: how far their tile joints are turned → the trim to add */
   const measure = async (files: FileList) => {
     setMeasured('busy')
@@ -184,7 +200,7 @@ export function RoofRouteTool() {
   const input = <input type="file" accept="image/jpeg" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void pick(f); e.target.value = '' }} />
   const helpCard = help && (
     <section className="card helpCard">
-      <ol>{(['rrHelp1', 'rrHelp2', 'rrHelp6', 'rrHelp3', 'rrHelp7', 'rrHelp4', 'rrHelp5'] as Key[]).map((x) => <li key={x}>{t(x)}</li>)}</ol>
+      <ol>{(['rrHelp1', 'rrHelp2', 'rrHelp6', 'rrHelp8', 'rrHelp3', 'rrHelp7', 'rrHelp4', 'rrHelp5'] as Key[]).map((x) => <li key={x}>{t(x)}</li>)}</ol>
     </section>
   )
   if (!photo || !meta) {
@@ -289,6 +305,24 @@ export function RoofRouteTool() {
             <Stepper label={t('rrTileLength')} value={s.tiles.length * 100} unit="cm" step={1} min={20} max={80} onChange={(v) => set({ tiles: { ...s.tiles!, length: v / 100, spacing: Math.min(s.tiles!.spacing, v / 100) } })} />
             <Stepper label={t('rrTileSpacing')} value={s.tiles.spacing * 100} unit="cm" step={0.5} min={10} max={Math.round(s.tiles.length * 100)} onChange={(v) => set({ tiles: { ...s.tiles!, spacing: v / 100 } })} />
           </>}
+          <div className="row">
+            <label className="btn sm grow"><Compass size={17} /> {t('rrLock')}
+              <input type="file" accept="image/jpeg" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void lockFrom(f); e.target.value = '' }} /></label>
+            {s.lock != null && <button className="btn sm" onClick={() => { set({ lock: null }); setRef(null) }}>{t('clear')}</button>}
+          </div>
+          {ref === 'busy' && <div className="muted">{t('reading')}</div>}
+          {ref === 'error' && <div className="err">{t('rrLockBad')}</div>}
+          {ref && typeof ref === 'object' && s.lock != null && plan && plan.lockTurn != null && (
+            <div className="banner ok">{t('rrLocked')} {plan.heading.toFixed(1)}° ({plan.lockTurn >= 0 ? '+' : ''}{plan.lockTurn.toFixed(1)}° {t('rrFromCorners')}) · {t('rrPhotoFaced')} {ref.yaw.toFixed(1)}° {ref.angle >= 0 ? '+' : '−'} {Math.abs(ref.angle).toFixed(1)}°</div>
+          )}
+          <div className="row">
+            <span className="muted grow">{t('rrManual')}</span>
+            <div className="seg small" role="group" aria-label={t('rrManual')}>
+              <button aria-pressed={!s.manualYaw} onClick={() => set({ manualYaw: false })}>{t('rrOff')}</button>
+              <button aria-pressed={s.manualYaw} onClick={() => set({ manualYaw: true })}>{t('rrOn')}</button>
+            </div>
+          </div>
+          {s.manualYaw && <div className="banner">{t('rrManualNote').replace('{s}', String(MANUAL_WAIT_S))}</div>}
           <Stepper label={t('rrTrim')} value={s.trim} unit="°" step={0.1} min={-MAX_TRIM} max={MAX_TRIM} digits={1} onChange={(v) => set({ trim: Math.round(v * 10) / 10 })} />
           <div className="row">
             <label className="btn sm grow"><ScanLine size={17} /> {t('rrMeasure')}

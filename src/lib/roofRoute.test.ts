@@ -245,6 +245,44 @@ describe('heading trim and tile courses', () => {
   })
 })
 
+describe('heading from a reference photo, or by hand', () => {
+  const m = meta({ gimbalRoll: 0, gimbalYaw: 0, flightYaw: 0 })
+  const cam = cameraOf(m)!
+  const FACE: Px[] = ([[-3, -1.5], [3, -1.5], [3, 1.5], [-3, 1.5]] as [number, number][]).map((g) => toPhoto(cam, g))
+  it('turns the heading to the tile lines the photo shows, whichever of the four directions it gives', () => {
+    const base = planRoof(m, FACE, DEFAULTS, DAY).heading
+    for (const lock of [base + 1.3, base + 1.3 + 90, base + 1.3 - 180, base + 1.3 + 270]) {
+      const p = planRoof(m, FACE, { ...DEFAULTS, lock }, DAY)
+      expect(p.lockTurn).toBeCloseTo(1.3, 6)
+      expect(norm180(p.heading - base)).toBeCloseTo(1.3, 6)
+      expect(p.warns).not.toContain('lock-far')
+    }
+    // the trim still adds to it
+    expect(norm180(planRoof(m, FACE, { ...DEFAULTS, lock: base - 2, trim: 0.5 }, DAY).heading - base)).toBeCloseTo(-1.5, 6)
+  })
+  it('does not follow a photo that disagrees with the corners by more than 10°', () => {
+    const base = planRoof(m, FACE, DEFAULTS, DAY).heading
+    const p = planRoof(m, FACE, { ...DEFAULTS, lock: base + 25 }, DAY)
+    expect(p.warns).toContain('lock-far')
+    expect(p.lockTurn).toBeNull()
+    expect(norm180(p.heading - base)).toBeCloseTo(0, 6)
+  })
+  it('by hand: turns once and waits at the first point, then leaves the heading alone', () => {
+    const s = { ...DEFAULTS, manualYaw: true }, p = planRoof(m, FACE, s, DAY)
+    const way = strFromU8(unzipSync(roofKmz(p, s, m))['wpmz/waylines.wpml']!)
+    expect((way.match(/<wpml:waypointHeadingMode>manually</g) ?? []).length).toBe(p.shots.length)
+    expect(way).not.toContain('smoothTransition')
+    expect((way.match(/<wpml:waypointHeadingAngleEnable>0</g) ?? []).length).toBe(p.shots.length)
+    expect((way.match(/>rotateYaw</g) ?? []).length).toBe(1)
+    expect(way.indexOf('rotateYaw')).toBeLessThan(way.indexOf('gimbalRotate'))
+    expect((way.match(/<wpml:hoverTime>25</g) ?? []).length).toBe(1)
+    expect((way.match(/<wpml:hoverTime>1.5</g) ?? []).length).toBe(p.shots.length - 1)
+    expect(p.seconds - planRoof(m, FACE, DEFAULTS, DAY).seconds).toBe(25)
+    const ids = [...way.slice(0, way.indexOf('</Placemark>')).matchAll(/<wpml:actionId>(\d+)</g)].map((r) => Number(r[1]))
+    expect(ids).toEqual([0, 1, 2, 3, 4, 5])
+  })
+})
+
 describe('the route file', () => {
   it('is a zip with the two WPML files, heights relative to take-off, the M4T and its zoom lens', () => {
     const m = meta(), p = planRoof(m, CORNERS, DEFAULTS, DAY)

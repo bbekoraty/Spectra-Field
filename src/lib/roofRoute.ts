@@ -110,12 +110,24 @@ export interface Settings {
   /** turns the whole grid and the aircraft's heading clockwise by this many degrees (after a test flight) */
   trim: number
   /**
+   * The true direction of the tile lines, degrees from north, read off a reference close-up (its recorded camera
+   * direction plus how far the joints are turned in it). Tile lines repeat every 90°, so the one nearest to the
+   * direction the corners give is taken. Null = the corners alone decide.
+   */
+  lock: number | null
+  /**
+   * The pilot sets the heading by hand: the aircraft turns to the planned heading at the first point, waits there
+   * MANUAL_WAIT_S for the pilot to turn it, and no later point turns it again.
+   */
+  manualYaw: boolean
+  /**
    * Tile courses, in metres along the roof: the tile's length and the batten spacing (one course). With them every
    * course is whole in at least one photo, and the rows step by whole courses from the eave. Null = off.
    */
   tiles: { length: number; spacing: number } | null
 }
-export const DEFAULTS: Settings = { lens: 'tele', distance: 15, tilt: 0, pitch: null, topAbove: 0, travel: null, trim: 0, tiles: null }
+export const DEFAULTS: Settings = { lens: 'tele', distance: 15, tilt: 0, pitch: null, topAbove: 0, travel: null, trim: 0, tiles: null, lock: null, manualYaw: false }
+export const MANUAL_WAIT_S = 25
 /** how far the aircraft can be off along the slope with RTK (hover ±0.1 m) plus the corners tapped on the photo */
 export const PLACE_ERR = 0.15
 /** the frame beyond the eave and the ridge in tile mode, metres along the roof */
@@ -136,7 +148,7 @@ export interface Shot {
   v: number; vAt: number
 }
 export type Block = 'no-laser' | 'no-rel-alt' | 'no-position' | 'no-camera' | 'corners' | 'order' | 'clearance' | 'travel' | 'empty' | 'tile-close'
-export type Warn = 'no-rtk' | 'tilted' | 'other-day' | 'many' | 'not-wide' | 'pitch-doubt'
+export type Warn = 'no-rtk' | 'tilted' | 'other-day' | 'many' | 'not-wide' | 'pitch-doubt' | 'lock-far'
 export interface Plan {
   shots: Shot[]
   heading: number            // aircraft heading: up the slope
@@ -159,6 +171,9 @@ export interface Plan {
   /** tile mode: the course lines on the roof (bottom edge of each course), and how many courses are whole in a photo */
   courses: Array<[XYZ, XYZ]>
   tiles: { courses: number; whole: number; step: number; overlap: number } | null
+  /** how far the reference photo turned the heading from what the corners gave (null: no lock, or it was too far off) */
+  lockTurn: number | null
+  manualYaw: boolean
   blocks: Block[]; warns: Warn[]
 }
 
@@ -273,7 +288,7 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
     const height = base + above, travel = s.travel ?? Math.ceil(height + TRAVEL_DEFAULT)
     if (travel < height + MIN_TRAVEL_ABOVE - 1e-9 && !blocks.includes('travel')) blocks.push('travel')
     return { shots: [], heading: 0, gimbalPitch: -90 + s.tilt, height, heightMin: height, roofLevel: base, clearance, travel, frame: [fw, fh], mmPerPx: (fw / lens.px[0]) * 1000,
-      rows: 0, cols: 0, lengthM: 0, seconds: 0, face: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], eave: { v: 0, height: base }, ridge: { v: 0, height: base }, pitchSeen: null, courses: [], tiles: null, blocks, warns }
+      rows: 0, cols: 0, lengthM: 0, seconds: 0, face: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], eave: { v: 0, height: base }, ridge: { v: 0, height: base }, pitchSeen: null, courses: [], tiles: null, lockTurn: null, manualYaw: s.manualYaw, blocks, warns }
   }
   if (!cam || corners.length !== 4) { if (cam && corners.length !== 4) blocks.push('corners'); return empty() }
   const face = layFace(cam, corners, pitch)
@@ -281,7 +296,12 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
   const { g: [el, er, rr, rl], u: u0, v: v0, spot } = face
   // the roof itself rises along the corners' v; the grid and the aircraft can be turned by the trim
   const sl: Slope = pitch > 0 ? { at: spot, rise: [v0[0] * Math.tan(th), v0[1] * Math.tan(th)] } : FLAT
-  const tr = rad(Math.max(-MAX_TRIM, Math.min(MAX_TRIM, s.trim || 0)))
+  let lockTurn: number | null = null
+  if (s.lock != null) {
+    const d = ((((s.lock - deg(Math.atan2(v0[0], v0[1]))) % 90) + 135) % 90) - 45     // the nearest of the four line directions
+    if (Math.abs(d) <= MAX_TRIM) lockTurn = d; else warns.push('lock-far')
+  }
+  const tr = rad((lockTurn ?? 0) + Math.max(-MAX_TRIM, Math.min(MAX_TRIM, s.trim || 0)))
   const cw = (a: XY): XY => [a[0] * Math.cos(tr) + a[1] * Math.sin(tr), -a[0] * Math.sin(tr) + a[1] * Math.cos(tr)]
   const u = cw(u0), v = cw(v0)
   const z = (p: XY) => heightOn(sl, p)
@@ -350,9 +370,9 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
   return {
     shots, heading: norm180(deg(Math.atan2(v[0], v[1]))), gimbalPitch: -90 + s.tilt, height, heightMin, roofLevel: base, clearance, travel,
     frame: [fw, fh], mmPerPx: (fw / lens.px[0]) * 1000, rows: vs.length, cols: us.length,
-    lengthM, seconds: Math.round(lengthM / SPEED + shots.length * (HOVER_S + 5)), face: [xyz(el), xyz(er), xyz(rr), xyz(rl)],
+    lengthM, seconds: Math.round(lengthM / SPEED + shots.length * (HOVER_S + 5) + (s.manualYaw ? MANUAL_WAIT_S : 0)), face: [xyz(el), xyz(er), xyz(rr), xyz(rl)],
     eave: { v: vMin, height: base + Math.min(z(el), z(er)) }, ridge: { v: vMax, height: base + Math.max(z(rr), z(rl)) + (s.pitch == null ? s.topAbove : 0) },
-    pitchSeen: seen, courses, tiles, blocks, warns,
+    pitchSeen: seen, courses, tiles, lockTurn, manualYaw: s.manualYaw, blocks, warns,
   }
 }
 
@@ -416,7 +436,11 @@ function actions(p: Plan, lens: Lens, i: number, executed: boolean) {
 ${body.split('\n').map((l) => `              ${l}`).join('\n')}
             </wpml:actionActuatorFuncParam>
           </wpml:action>`
+  const wait = p.manualYaw && i === 0
   const list = [
+    // by hand: turn to the planned heading once, here; the pilot then turns it exactly during the wait
+    ...(wait ? [act('rotateYaw', `<wpml:aircraftHeading>${n(p.heading, 1)}</wpml:aircraftHeading>
+<wpml:aircraftPathMode>${p.heading >= 0 ? 'clockwise' : 'counterClockwise'}</wpml:aircraftPathMode>`)] : []),
     act('gimbalRotate', `<wpml:gimbalRotateMode>absoluteAngle</wpml:gimbalRotateMode>
 <wpml:gimbalPitchRotateEnable>1</wpml:gimbalPitchRotateEnable>
 <wpml:gimbalPitchRotateAngle>${n(p.gimbalPitch, 1)}</wpml:gimbalPitchRotateAngle>
@@ -430,7 +454,7 @@ ${body.split('\n').map((l) => `              ${l}`).join('\n')}
     act('zoom', `<wpml:focalLength>${lens.focal35}</wpml:focalLength>
 <wpml:isUseFocalFactor>0</wpml:isUseFocalFactor>
 <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>`),
-    act('hover', `<wpml:hoverTime>${n(HOVER_S, 1)}</wpml:hoverTime>`),
+    act('hover', `<wpml:hoverTime>${n(wait ? MANUAL_WAIT_S : HOVER_S, 1)}</wpml:hoverTime>`),
     ...(executed ? [act('focus', `<wpml:focusX>0.25</wpml:focusX>
 <wpml:focusY>0.25</wpml:focusY>
 <wpml:focusRegionWidth>0.5</wpml:focusRegionWidth>
@@ -465,10 +489,10 @@ ${point(lat, lon, s)}
         <wpml:executeHeight>${n(s.height)}</wpml:executeHeight>
         <wpml:waypointSpeed>${n(SPEED)}</wpml:waypointSpeed>
         <wpml:waypointHeadingParam>
-          <wpml:waypointHeadingMode>smoothTransition</wpml:waypointHeadingMode>
+          <wpml:waypointHeadingMode>${p.manualYaw ? 'manually' : 'smoothTransition'}</wpml:waypointHeadingMode>
           <wpml:waypointHeadingAngle>${n(p.heading, 1)}</wpml:waypointHeadingAngle>
           <wpml:waypointPoiPoint>0.000000,0.000000,0.000000</wpml:waypointPoiPoint>
-          <wpml:waypointHeadingAngleEnable>1</wpml:waypointHeadingAngleEnable>
+          <wpml:waypointHeadingAngleEnable>${p.manualYaw ? 0 : 1}</wpml:waypointHeadingAngleEnable>
           <wpml:waypointHeadingPathMode>followBadArc</wpml:waypointHeadingPathMode>
           <wpml:waypointHeadingPoiIndex>0</wpml:waypointHeadingPoiIndex>
         </wpml:waypointHeadingParam>
@@ -509,7 +533,7 @@ ${point(lat, lon, s)}
         <wpml:ellipsoidHeight>${n(s.height)}</wpml:ellipsoidHeight>
         <wpml:height>${n(s.height)}</wpml:height>
         <wpml:waypointHeadingParam>
-          <wpml:waypointHeadingMode>smoothTransition</wpml:waypointHeadingMode>
+          <wpml:waypointHeadingMode>${p.manualYaw ? 'manually' : 'smoothTransition'}</wpml:waypointHeadingMode>
           <wpml:waypointHeadingAngle>${n(p.heading, 1)}</wpml:waypointHeadingAngle>
           <wpml:waypointPoiPoint>0.000000,0.000000,0.000000</wpml:waypointPoiPoint>
           <wpml:waypointHeadingPathMode>followBadArc</wpml:waypointHeadingPathMode>
