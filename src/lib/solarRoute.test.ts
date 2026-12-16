@@ -52,7 +52,7 @@ describe('the thermal route', () => {
   const cam = cameraOf(m)!
   const px = (g: [number, number][]) => g.map((p) => toPhoto(cam, p)) as Px[]
   const SOUTH = px([[-8, -5], [8, -5], [8, 0], [-8, 0]]), NORTH = px([[8, 5], [-8, 5], [-8, 0], [8, 0]])
-  const s: Settings = { ...DEFAULTS, ...SOLAR_DEFAULTS }
+  const s: Settings = { ...DEFAULTS, ...SOLAR_DEFAULTS, fix: null }
   it('3 cm a pixel at about 30 m, and no route beyond it', () => {
     // the real file of 9 Dec 2026 was taken 66.7 m from the modules: 6.8 cm a pixel
     expect(irGsdCm(66.676)).toBeGreaterThan(6.6); expect(irGsdCm(66.676)).toBeLessThan(6.9)
@@ -126,6 +126,37 @@ describe('one heading for the whole route', () => {
   it('a face not square to the heading is flagged', () => {
     const SKEW = px([[-8, -5], [8, -1], [7, 3], [-9, -1]])
     expect(planRoofs(m, [SOUTH, SKEW], s).warns).toContain('skew')
+  })
+})
+
+describe('as SPECTRA reads them: straight down, one heading, a module whole in some frame', () => {
+  const m = photo({})
+  const cam = cameraOf(m)!
+  const px = (g: [number, number][]) => g.map((p) => toPhoto(cam, p)) as Px[]
+  const SOUTH = px([[-12, -8], [12, -8], [12, 0], [-12, 0]]), NORTH = px([[12, 8], [-12, 8], [-12, 0], [12, 0]])
+  const s: Settings = { ...DEFAULTS, ...SOLAR_DEFAULTS }
+  const r = planRoofs(m, [SOUTH, NORTH], s)
+  it('the defaults: nose along the lines, long side of the frame across them', () => {
+    expect(r.blocks).toEqual([])
+    expect(r.faces.every((f) => f.gimbalPitch === -90)).toBe(true)
+    const f = r.faces[0]!
+    expect(Math.abs(Math.abs(norm180(f.heading - f.up)) - 90)).toBeLessThan(1e-9)
+    expect(f.frame[1]).toBeGreaterThan(f.frame[0])                       // up the slope (across the lines) is the long side
+    expect(f.shots[0]!.target[1]).toBeCloseTo(f.shots[1]!.target[1], 6)  // a line runs along the eave
+  })
+  it('a 2.3 m module anywhere on the face, lying either way, is whole in one frame', () => {
+    const L = 2.3
+    r.faces.forEach((f, fi) => {
+      const y0 = fi === 0 ? -8 : 0
+      for (let x = -12 + L / 2; x <= 12 - L / 2; x += 0.9) for (let y = y0 + L / 2; y <= y0 + 8 - L / 2; y += 0.7)
+        expect(f.shots.some((sh) => { const xs = sh.frame.map((c) => c[0]), ys = sh.frame.map((c) => c[1]); return x - L / 2 >= Math.min(...xs) - 1e-6 && x + L / 2 <= Math.max(...xs) + 1e-6 && y - L / 2 >= Math.min(...ys) - 1e-6 && y + L / 2 <= Math.max(...ys) + 1e-6 }), `face ${fi} x ${x.toFixed(1)} y ${y.toFixed(1)}`).toBe(true)
+    })
+  })
+  it('more photos than the plain overlap, and none when the frame is too small for a module', () => {
+    expect(r.photos).toBeGreaterThan(planRoofs(m, [SOUTH, NORTH], { ...s, module: null }).photos - 1)
+    const f = r.faces[0]!, steps = f.shots.filter((x) => x.row === 0).map((x) => x.target[0]).sort((a, b) => a - b)
+    expect(f.frame[0] - (steps[1]! - steps[0]!)).toBeGreaterThanOrEqual(2.3 + 1.2 - 1e-6)
+    expect(planRoofs(m, [SOUTH], { ...s, distance: 5 }).blocks).toContain('small')
   })
 })
 

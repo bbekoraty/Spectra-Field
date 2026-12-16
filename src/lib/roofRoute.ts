@@ -109,6 +109,8 @@ export const LENSES: Lens[] = [
 export const IR_GSD_MAX_CM = 3
 /** SPECTRA lays the module plan on photos looking down more steeply than −70°: a thermal route tilts the gimbal 20° at most */
 export const IR_MAX_TILT = 20
+/** thermal frames overlap by 30 % at least (RTK, heading, wind), and by a module's length + this when that is more */
+export const IR_OVERLAP = 0.3, MODULE_MARGIN = 1.2, MAX_OVERLAP = 0.8
 
 export interface Settings {
   lens: Lens['key']
@@ -151,6 +153,11 @@ export interface Settings {
   fix: number | null
   /** the heading itself, degrees: set by planRoofs from `fix`, not by the screen */
   heading?: number | null
+  /**
+   * Thermal routes: the length of one module, metres. Neighbouring frames then overlap by that plus MODULE_MARGIN, so
+   * every module is whole in at least one frame. Null = the plain overlap.
+   */
+  module?: number | null
   /** the lines flown: along the eave (rows, one above the other) or up and down the slope */
   lines: 'eave' | 'slope'
   /** minutes one battery may fly the route for; the route is cut into files that each fit. Null = one file (≤ 150 points) */
@@ -182,7 +189,7 @@ export interface Shot {
   /** metres up the slope from the eave, on the ground plan: of the target and of the camera */
   v: number; vAt: number
 }
-export type Block = 'gsd' | 'no-laser' | 'no-rel-alt' | 'no-position' | 'no-camera' | 'corners' | 'order' | 'clearance' | 'travel' | 'empty' | 'tile-close'
+export type Block = 'gsd' | 'small' | 'no-laser' | 'no-rel-alt' | 'no-position' | 'no-camera' | 'corners' | 'order' | 'clearance' | 'travel' | 'empty' | 'tile-close'
 export type Warn = 'no-rtk' | 'tilted' | 'other-day' | 'many' | 'not-wide' | 'pitch-doubt' | 'lock-far' | 'skew'
 export interface Plan {
   shots: Shot[]
@@ -234,9 +241,9 @@ const dot = (a: XY, b: XY) => a[0] * b[0] + a[1] * b[1]
 const cross = (a: XY, b: XY) => a[0] * b[1] - a[1] * b[0]
 
 /** centres of frames of `size` covering min..max with the overlap and the margin */
-export function centres(min: number, max: number, size: number): number[] {
+export function centres(min: number, max: number, size: number, overlap = OVERLAP): number[] {
   const L = max - min + 2 * MARGIN * size
-  const n = Math.max(1, Math.ceil((L - size) / (size * (1 - OVERLAP)) - 1e-9) + 1)
+  const n = Math.max(1, Math.ceil((L - size) / (size * (1 - overlap)) - 1e-9) + 1)
   if (n === 1) return [(min + max) / 2]
   const step = (L - size) / (n - 1), first = min - MARGIN * size + size / 2
   return Array.from({ length: n }, (_, i) => first + i * step)
@@ -373,7 +380,11 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
   const uv = (p: XY): XY => [dot(sub(p, el), u), dot(sub(p, el), v)]
   const q = [el, er, rr, rl].map(uv)
   const vMin = Math.min(...q.map((p) => p[1])), vMax = Math.max(...q.map((p) => p[1]))
-  const us = centres(Math.min(...q.map((p) => p[0])), Math.max(...q.map((p) => p[0])), fw)
+  // how much neighbouring frames overlap, along the eave and up the slope
+  const need = lens.key === 'ir' && s.module ? s.module + MODULE_MARGIN : 0
+  const lap = (size: number) => { const o = Math.max(lens.key === 'ir' ? IR_OVERLAP : OVERLAP, need / size); if (o > MAX_OVERLAP + 1e-9 && !blocks.includes('small')) blocks.push('small'); return Math.min(MAX_OVERLAP, o) }
+  const lapU = lap(fw), lapV = lap(fh)
+  const us = centres(Math.min(...q.map((p) => p[0])), Math.max(...q.map((p) => p[0])), fw, lapU)
   // rows up the slope: centres of frames (on the plan). In tile mode they step by whole courses from the eave, and two
   // rows overlap by one course plus the placing error twice, so every course is whole in some photo.
   const cs = Math.cos(th)
@@ -389,7 +400,7 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
       vs = Array.from({ length: n }, (_, r) => vMin + (-TILE_MARGIN + fh / 2 + r * step) * cs)
       tileInfo = { step, overlap: fh - step }
     }
-  } else vs = centres(vMin, vMax, fv)
+  } else vs = centres(vMin, vMax, fv, lapV)
   const world = (a: number, b: number): XY => add(add(el, u, a), v, b)
   const shots: Shot[] = []
   const hit = (a: number, b: number) => touches(q, [[a - fw / 2, b - fv / 2], [a + fw / 2, b - fv / 2], [a + fw / 2, b + fv / 2], [a - fw / 2, b + fv / 2]])

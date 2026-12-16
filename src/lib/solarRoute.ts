@@ -20,7 +20,12 @@ const deg = (r: number) => (r * 180) / Math.PI
 const IR = LENSES.find((l) => l.key === 'ir')!
 const DIAG_35 = Math.hypot(36, 24)
 
-export const SOLAR_DEFAULTS: Partial<Settings> = { lens: 'ir', distance: 20, pitch: 15, tilt: 15 }
+/**
+ * Flown as SPECTRA reads solar photos (doc 61, 17 Dec 2026): straight down, one heading for the whole route. The
+ * aircraft faces along the lines (a quarter turn from up the slope, lines along the eave), which puts the frame's long
+ * side across them; frames overlap by a module's length and a margin.
+ */
+export const SOLAR_DEFAULTS: Partial<Settings> = { lens: 'ir', distance: 20, pitch: 15, tilt: 15, fix: 1, lines: 'eave', module: 2.3 }
 /** how far each laser spot's height may be out (range ±, gimbal angle, hover): used only to say how sure the pitch is */
 export const SPOT_ERR_M = 0.05
 export const GLARE_DEG = 20

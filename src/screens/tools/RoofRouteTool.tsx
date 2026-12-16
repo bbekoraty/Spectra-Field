@@ -13,7 +13,7 @@ import { compass } from './SunTool'
 import { RoofPreview } from './RoofPreview'
 
 const CORNER: Key[] = ['rrEaveL', 'rrEaveR', 'rrRidgeR', 'rrRidgeL']
-const BLOCK: Record<Block, Key> = { 'no-laser': 'rrNoLaser', 'no-rel-alt': 'rrNoRelAlt', 'no-position': 'rrNoPosition', 'no-camera': 'rrNoCamera', corners: 'rrBadCorners', order: 'rrBadOrder', clearance: 'rrTooClose', travel: 'rrTravelLow', empty: 'rrBadCorners', 'tile-close': 'rrTileClose', gsd: 'soGsd' }
+const BLOCK: Record<Block, Key> = { 'no-laser': 'rrNoLaser', 'no-rel-alt': 'rrNoRelAlt', 'no-position': 'rrNoPosition', 'no-camera': 'rrNoCamera', corners: 'rrBadCorners', order: 'rrBadOrder', clearance: 'rrTooClose', travel: 'rrTravelLow', empty: 'rrBadCorners', 'tile-close': 'rrTileClose', gsd: 'soGsd', small: 'soSmall' }
 const WARN: Record<Warn, Key> = { 'no-rtk': 'rrNoRtk', tilted: 'rrTilted', 'other-day': 'rrOtherDay', many: 'rrMany', 'not-wide': 'rrNotWide', 'pitch-doubt': 'rrPitchDoubt', 'lock-far': 'rrLockFar', skew: 'hdSkew' }
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
@@ -344,6 +344,7 @@ export function RoofRouteTool({ solar = false }: { solar?: boolean }) {
           </div>}
           <div className="row"><span className="muted grow">{t('rrDistance')}</span><span className="pill mono">{s.distance.toFixed(1)} m</span></div>
           <input className="range" type="range" min={MIN_CLEARANCE} max={maxDistance} step={0.5} value={s.distance} onChange={(e) => set({ distance: Number(e.target.value), travel: null })} aria-label={t('rrDistance')} />
+          {solar && <Stepper label={t('soModule')} value={s.module ?? 2.3} unit="m" step={0.1} min={1} max={2.6} digits={1} onChange={(v) => set({ module: Math.round(v * 10) / 10 })} />}
           {solar && <div className="kv"><span>GSD</span><b>{irGsdCm(s.distance).toFixed(1)} cm/px (≤ {IR_GSD_MAX_CM}) · MFOV {(irGsdCm(s.distance) * 3).toFixed(1)} cm</b></div>}
           <div className="row">
             <span className="muted grow">{t('rrPitch')}</span>
@@ -363,9 +364,10 @@ export function RoofRouteTool({ solar = false }: { solar?: boolean }) {
             <span className="muted grow">{t('hdFix')}</span>
             <div className="seg small" role="group" aria-label={t('hdFix')}>
               <button aria-pressed={s.fix == null} onClick={() => set({ fix: null, travel: null })}>{t('rrOff')}</button>
-              <button aria-pressed={s.fix != null} onClick={() => { if (s.fix == null) set({ fix: 0, manualYaw: false, travel: null }) }}>{t('rrOn')}</button>
+              <button aria-pressed={s.fix != null} onClick={() => { if (s.fix == null) set({ fix: solar && s.lines === 'eave' ? 1 : 0, manualYaw: false, travel: null }) }}>{t('rrOn')}</button>
             </div>
           </div>
+          {solar && s.fix == null && <div className="banner">{t('soNotYet')}</div>}
           {s.fix != null && <>
             <div className="seg four" role="group" aria-label={t('hdTurn')}>
               {[0, 1, 2, 3].map((k) => <button key={k} aria-pressed={s.fix === k} aria-label={`${k * 90}°`} onClick={() => set({ fix: k })}><ArrowUp size={18} style={{ transform: `rotate(${k * 90}deg)` }} /></button>)}
@@ -375,8 +377,8 @@ export function RoofRouteTool({ solar = false }: { solar?: boolean }) {
           {!s.tiles && <div className="row">
             <span className="muted grow">{t('hdLines')}</span>
             <div className="seg small" role="group" aria-label={t('hdLines')}>
-              <button aria-pressed={s.lines === 'eave'} onClick={() => set({ lines: 'eave' })}>{t('hdEave')}</button>
-              <button aria-pressed={s.lines === 'slope'} onClick={() => set({ lines: 'slope' })}>{t('hdSlope')}</button>
+              <button aria-pressed={s.lines === 'eave'} onClick={() => set({ lines: 'eave', ...(solar && s.fix != null ? { fix: 1 } : {}) })}>{t('hdEave')}</button>
+              <button aria-pressed={s.lines === 'slope'} onClick={() => set({ lines: 'slope', ...(solar && s.fix != null ? { fix: 0 } : {}) })}>{t('hdSlope')}</button>
             </div>
           </div>}
           {s.fix == null && <Stepper label={t('rrTilt')} value={Math.min(maxTilt, s.tilt)} unit="°" step={s.pitch == null ? 5 : 1} min={0} max={maxTilt} onChange={(v) => set({ tilt: v, travel: null })} />}

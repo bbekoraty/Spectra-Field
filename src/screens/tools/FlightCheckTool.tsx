@@ -3,16 +3,19 @@ import { useMemo, useState } from 'react'
 import { useT, type Key } from '../../lib/i18n'
 import { addRoute, fileName, routeFile, routes, saveToDevice } from '../../lib/library'
 import { readPhotoMeta } from '../../lib/photoMeta'
-import { judge, photoQuality, readRouteKmz, retakeKmz, retakePlan, type FlownPhoto, type ReadRoute, type Verdict } from '../../lib/flightCheck'
+import { judge, photoQuality, readRouteKmz, retakeKmz, retakePlan, thermalCoverage, type FlownPhoto, type ReadRoute } from '../../lib/flightCheck'
+import { photoHeading } from '../../lib/roofRoute'
 import { toXY } from '../../lib/facadeRoute'
 import { BATTERY_DEFAULT, BATTERY_MAX, BATTERY_MIN } from '../../lib/roofRoute'
 import { fmtDay } from '../../lib/geo'
 import { Stepper } from './RoofRouteTool'
 import { GuideSheet, GuideSteps } from './HelpGuide'
 
-const COLOR: Record<Verdict, string> = { ok: '#9aa09d', missing: '#e5484d', soft: '#f2884b', turned: '#e0b100' }
-const NAME: Record<Verdict, Key> = { ok: 'rcOk', missing: 'rcMissing', soft: 'rcSoft', turned: 'rcTurned' }
-const WORST: Verdict[] = ['missing', 'soft', 'turned', 'ok']
+// what a point can be: the photo verdicts, and `gap` — ground around it that no thermal photo holds a whole module of
+type Verdict = 'ok' | 'missing' | 'soft' | 'turned' | 'gap'
+const COLOR: Record<Verdict, string> = { ok: '#9aa09d', missing: '#e5484d', soft: '#f2884b', turned: '#e0b100', gap: '#8f6bff' }
+const NAME: Record<Verdict, Key> = { ok: 'rcOk', missing: 'rcMissing', soft: 'rcSoft', turned: 'rcTurned', gap: 'rcGap' }
+const WORST: Verdict[] = ['missing', 'gap', 'soft', 'turned', 'ok']
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
 /**
@@ -59,8 +62,9 @@ export function FlightCheckTool() {
   const [progress, setProgress] = useState<[number, number] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pickList, setPickList] = useState(false)
-  const [take, setTake] = useState<Set<Verdict>>(new Set(['missing', 'soft']))
+  const [take, setTake] = useState<Set<Verdict>>(new Set(['missing', 'soft', 'gap']))
   const [battery, setBattery] = useState<number | null>(null)
+  const [moduleLen, setModuleLen] = useState(2.3)
   const [name, setName] = useState('')
   const [help, setHelp] = useState(false)
   const [preview, setPreview] = useState(false)
@@ -81,22 +85,28 @@ export function FlightCheckTool() {
         const m = await readPhotoMeta(f)
         let q: { sharp?: number; angle?: number; strength?: number } = {}
         try { q = await photoQuality(f) } catch { /* position is enough to count it */ }
-        out.push({ name: f.name, lat: m.lat, lon: m.lon, relAlt: m.relAlt, pitch: m.gimbalPitch, ...q })
+        out.push({ name: f.name, lat: m.lat, lon: m.lon, relAlt: m.relAlt, pitch: m.gimbalPitch, heading: photoHeading(m), range: m.lrfOk ? m.lrfDistance : null,
+          thermal: m.imageSource === 'InfraredCamera' || /_T\.jpe?g$/i.test(f.name), ...q })
       } catch { out.push({ name: f.name, lat: null, lon: null, relAlt: null, pitch: null }) }
       setProgress([n + 1, list.length])
     }
     setPhotos(out); setProgress(null)
   }
 
-  const check = useMemo(() => (route && photos.length ? judge(route.r, photos) : null), [route, photos])
+  // a thermal route brings back two photos from every point: the thermal ones are the ones judged
+  const ir = route?.r.lens.key === 'ir'
+  const used = useMemo(() => (ir ? photos.filter((p) => p.thermal) : photos), [ir, photos])
+  const check = useMemo(() => (route && used.length ? judge(route.r, used) : null), [route, used])
+  const cover = useMemo(() => (route && ir && used.length ? thermalCoverage(route.r, used, moduleLen) : null), [route, ir, used, moduleLen])
   const worst = useMemo(() => {
     if (!route) return []
     const w: Verdict[] = route.r.points.map(() => 'ok')
     check?.slots.forEach((s, n) => { const v = check.verdicts[n]!; if (WORST.indexOf(v) < WORST.indexOf(w[s.point]!)) w[s.point] = v })
+    cover?.again.forEach((i) => { if (WORST.indexOf('gap') < WORST.indexOf(w[i]!)) w[i] = 'gap' })
     return w
-  }, [route, check])
-  const count = (v: Verdict) => check?.verdicts.filter((x) => x === v).length ?? 0
-  const again = useMemo(() => new Set(check ? check.slots.filter((_, n) => take.has(check.verdicts[n]!)).map((s) => s.point) : []), [check, take])
+  }, [route, check, cover])
+  const count = (v: Verdict) => (v === 'gap' ? cover?.again.size ?? 0 : check?.verdicts.filter((x) => x === v).length ?? 0)
+  const again = useMemo(() => new Set([...(check ? check.slots.filter((_, n) => take.has(check.verdicts[n]!)).map((s) => s.point) : []), ...(cover && take.has('gap') ? cover.again : [])]), [check, cover, take])
   const plan = useMemo(() => (route && again.size ? retakePlan(route.r, again, battery) : null), [route, again, battery])
 
   const send = async () => {
@@ -166,7 +176,12 @@ export function FlightCheckTool() {
         {check && <>
           <section className="card">
             <div className="bigNum"><b className="spec">{count('ok')}</b><span>/ {check.slots.length} {t('rcGood')}</span></div>
-            {(['missing', 'soft', 'turned'] as Verdict[]).map((v) => (
+            {cover && cover.cells > 0 && <>
+              <div className="kv"><span>{t('rcCover')}</span><b>{(100 * (1 - cover.open / cover.cells)).toFixed(1)} % · {cover.range!.toFixed(1)} m</b></div>
+              <Stepper label={t('soModule')} value={moduleLen} unit="m" step={0.1} min={1} max={2.6} digits={1} onChange={(v) => setModuleLen(Math.round(v * 10) / 10)} />
+            </>}
+            {ir && used.length > 0 && cover && cover.cells === 0 && <div className="muted">{t('rcNoCover')}</div>}
+            {((cover && cover.cells > 0 ? ['missing', 'gap', 'soft', 'turned'] : ['missing', 'soft', 'turned']) as Verdict[]).map((v) => (
               <div key={v} className="row">
                 <span className="grow"><i className="legendDot" style={{ background: COLOR[v] }} />{t(NAME[v])} <b className="mono">{count(v)}</b></span>
                 <div className="seg small" role="group" aria-label={t(NAME[v])}>

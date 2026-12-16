@@ -214,3 +214,21 @@ of the wall (ground, cars). So the bottom is a height above take-off, not an aim
   10° off the heading's square is flagged (`skew`). Off = each face faces up its own slope, gimbal tilted with it.
 - `Settings.lines`: `eave` (rows along the eave) or `slope` (lines up and down the slope); the same photos, another
   order. Not offered with tile rows.
+
+## Solar: straight down, one heading (decision of 17 Dec 2026, project doc 61) — not flight-tested
+
+- Solar route defaults: `fix: 1`, `lines: 'eave'`, `module: 2.3`. The aircraft faces along the lines (a quarter turn
+  from up the slope), camera straight down, so the frame's long side (640 px) lies across the lines and every photo is
+  the same way up. Switching the lines to "up the slope" sets `fix` to 0 for the same reason. Heading lock off =
+  square to each face's modules, shown with a note that SPECTRA does not handle those photos yet.
+- Spacing is from the thermal frame (lens `ir`), never the wide camera's. Distance is to the modules: flight height =
+  roof level from the overview photo's laser + the slope's rise + the set distance.
+- Overlap for the thermal lens: 30 % at least, and a module's length + 1.2 m (`MODULE_MARGIN`) when that is more, along
+  both directions, so a module is whole in at least one frame; over 80 % the route is refused (`small`: fly further).
+  "Whole in two frames" is not done.
+- After the flight (`thermalCoverage` in `src/lib/flightCheck.ts`): for a thermal route only the `_T` photos are judged.
+  Each one's footprint (position, heading, laser range) shrunk by half a module is laid on the ground the planned
+  frames set out to cover the same way; route points with uncovered ground are flown again ("no photo holds a whole
+  module"). No module layout is used. The planned frames take the photos' median laser range, because the route file
+  does not hold the distance to the modules.
+- Not done: flying through with timed shots (hover-and-shoot stays), the site-conditions form.

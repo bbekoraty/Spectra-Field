@@ -226,7 +226,7 @@ function steps(which: Guide, t: (k: Key) => string): Array<{ art: ReactNode; tex
   if (which === 'slope') return [{ art: <SlopeAim />, text: 'hs1' }, { art: <SlopeThree />, text: 'hs2' }]
   if (which === 'solar') return [
     { art: <RoofPhoto />, text: 'hr1' }, { art: <RoofCorners eave={t('hEave')} ridge={t('hRidge')} />, text: 'hr2' }, { art: <SlopeAim />, text: 'ho3' },
-    { art: <SolarGsd />, text: 'ho2' }, { art: <SolarSquare />, text: 'ho1' }, { art: <RoofFaces />, text: 'hr8' }, { art: <OneHeading />, text: 'ho4' }, { art: <Batteries />, text: 'hr9' }, { art: <Flow />, text: 'hr7' },
+    { art: <SolarGsd />, text: 'ho2' }, { art: <OneHeading />, text: 'ho4' }, { art: <RoofFaces />, text: 'hr8' }, { art: <SolarSquare />, text: 'ho1' }, { art: <Batteries />, text: 'hr9' }, { art: <Flow />, text: 'hr7' },
   ]
   return which === 'wall'
     ? [

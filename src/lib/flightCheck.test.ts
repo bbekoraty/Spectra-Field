@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { PhotoMeta } from './photoMeta'
 import { FACADE_DEFAULTS, facadeKmz, planFacade } from './facadeRoute'
-import { judge, laplaceVar, matchPhotos, readRouteKmz, retakeKmz, retakePlan, type FlownPhoto } from './flightCheck'
+import { judge, laplaceVar, matchPhotos, readRouteKmz, retakeKmz, retakePlan, thermalCoverage, type FlownPhoto } from './flightCheck'
+import { DEFAULTS, cameraOf, planRoofs, roofRouteKmz, toPhoto, type Px, type Settings } from './roofRoute'
+import { SOLAR_DEFAULTS } from './solarRoute'
 import { toLonLat } from './roofRoute'
 
 const DAY = new Date('2026-12-11T18:00:00+07:00')
@@ -96,5 +98,40 @@ describe('sharpness', () => {
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) sharp[y * N + x] = ((x >> 2) + (y >> 2)) % 2 ? 200 : 40
     for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) { let s = 0, n = 0; for (let d = -3; d <= 3; d++) { const xx = Math.min(N - 1, Math.max(0, x + d)); s += sharp[y * N + xx]!; n++ } soft[y * N + x] = s / n }
     expect(laplaceVar(soft, N, N)).toBeLessThan(0.5 * laplaceVar(sharp, N, N))
+  })
+})
+
+describe('thermal coverage', () => {
+  const m = photo({ lat: 14.0184, lon: 100.766, absAlt: 20, relAlt: 30, gimbalYaw: 0, gimbalPitch: -90, flightYaw: 0, lrfDistance: 24, lrfAbsAlt: -4, lrfLat: 14.0184, lrfLon: 100.766, takenAt: new Date().toISOString() })
+  const cam = cameraOf(m)!
+  const face = ([[-12, -8], [12, -8], [12, 0], [-12, 0]] as [number, number][]).map((p) => toPhoto(cam, p)) as Px[]
+  const s: Settings = { ...DEFAULTS, ...SOLAR_DEFAULTS, pitch: null, tilt: 0 }
+  const plan = planRoofs(m, [face], s)
+  const r = readRouteKmz(roofRouteKmz(plan, s, m)[0]!)
+  const shot = (i: number, o: Partial<FlownPhoto> = {}): FlownPhoto => { const p = r.points[i]!; return { name: `DJI_${i}_T.JPG`, lat: p.lat, lon: p.lon, relAlt: p.height, pitch: -90, heading: p.heading, range: 20, thermal: true, ...o } }
+  const all = r.points.map((_, i) => shot(i))
+  it('a flight as planned covers everything', () => {
+    const c = thermalCoverage(r, all, 2.3)
+    expect(c.cells).toBeGreaterThan(500); expect(c.open).toBe(0); expect(c.again.size).toBe(0)
+  })
+  it('one photo missing: with a module-length overlap its neighbours do not make up for all of it', () => {
+    const k = Math.floor(r.points.length / 2)
+    const c = thermalCoverage(r, all.filter((_, i) => i !== k), 2.3)
+    expect(c.open).toBeGreaterThan(0)
+    expect(c.again.has(k)).toBe(true)
+    expect(c.again.size).toBeLessThan(r.points.length)
+  })
+  it('a photo taken 3 m off its point leaves a strip open', () => {
+    const p0 = r.points[0]!
+    const moved = toLonLat(p0.lat, p0.lon, [-3 * Math.cos((p0.heading * Math.PI) / 180), 3 * Math.sin((p0.heading * Math.PI) / 180)])
+    const c = thermalCoverage(r, all.map((x, i) => (i === 0 ? shot(0, { lon: moved[0], lat: moved[1] }) : x)), 2.3)
+    expect(c.again.has(0)).toBe(true)
+  })
+  it('a photo taken much nearer than the others has a smaller frame and leaves ground open', () => {
+    const c = thermalCoverage(r, all.map((x, i) => (i === 1 ? shot(1, { range: 10 }) : x)), 2.3)
+    expect(c.again.has(1)).toBe(true)
+  })
+  it('says nothing for a route that is not thermal', () => {
+    expect(thermalCoverage(route, flown().map((x) => ({ ...x, heading: 93, range: 10 })), 2.3).cells).toBe(0)
   })
 })

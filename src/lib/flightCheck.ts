@@ -67,6 +67,8 @@ export function readRouteKmz(bytes: Uint8Array): ReadRoute {
 export interface FlownPhoto {
   name: string
   lat: number | null; lon: number | null; relAlt: number | null; pitch: number | null
+  /** thermal coverage: which way the top of the photo faces, the laser's range, and whether it is the thermal photo */
+  heading?: number | null; range?: number | null; thermal?: boolean
   /** sharpness (variance of the Laplacian at the centre), and the turn of the lines in it */
   sharp?: number; angle?: number; strength?: number
 }
@@ -119,6 +121,47 @@ export function judge(r: ReadRoute, photos: FlownPhoto[]): Check {
     return 'ok'
   })
   return { slots, verdicts, unmatched, median }
+}
+
+/**
+ * Thermal coverage: is every module whole in at least one thermal photo?
+ *
+ * No module layout is known here, so the test is on the ground itself. A module of length L around a spot is whole in
+ * a frame when the spot lies in that frame shrunk by L/2 on every side. The ground that the route set out to cover that
+ * way is the planned frames, each shrunk by L/2; a spot of it is covered when it lies in some photo's own footprint
+ * shrunk the same. The footprints come from the photos: where each was taken, which way it faced, and the laser's
+ * range as the distance (the route's photos look straight down). Planned frames take the photos' median range.
+ * Returns the points whose shrunk frame holds an uncovered spot: those are flown again.
+ */
+export interface Coverage { again: Set<number>; cells: number; open: number; range: number | null; spots: Array<{ x: number; y: number; ok: boolean }> }
+export function thermalCoverage(r: ReadRoute, photos: FlownPhoto[], moduleLen: number, step = 0.5): Coverage {
+  const none: Coverage = { again: new Set(), cells: 0, open: 0, range: null, spots: [] }
+  if (r.lens.key !== 'ir') return none
+  const lat0 = r.points[0]!.lat, lon0 = r.points[0]!.lon
+  const usable = photos.filter((p) => p.lat != null && p.lon != null && p.heading != null && p.range != null && p.range > 1)
+  if (!usable.length) return none
+  const ranges = usable.map((p) => p.range!).sort((a, b) => a - b), range = ranges[Math.floor(ranges.length / 2)]!
+  const fpx = (r.lens.focal35 * Math.hypot(...r.lens.px)) / Math.hypot(36, 24)
+  // a frame on the map: centre, heading, half sizes across and along the heading, shrunk by half a module
+  const rect = (xy: XY, heading: number, d: number) => ({ xy, h: (heading * Math.PI) / 180, hw: (d * r.lens.px[0]) / fpx / 2 - moduleLen / 2, hh: (d * r.lens.px[1]) / fpx / 2 - moduleLen / 2 })
+  type Rect = ReturnType<typeof rect>
+  const inside = (q: Rect, x: number, y: number) => { const dx = x - q.xy[0], dy = y - q.xy[1], a = dx * Math.cos(q.h) - dy * Math.sin(q.h), b = dx * Math.sin(q.h) + dy * Math.cos(q.h); return Math.abs(a) <= q.hw + 1e-9 && Math.abs(b) <= q.hh + 1e-9 }
+  const planned = r.points.map((p, i) => ({ i, q: rect(toXY(lat0, lon0, p.lat, p.lon), p.heading, range) })).filter(({ i, q }) => r.points[i]!.pitches.length && q.hw > 0 && q.hh > 0)
+  const taken = usable.map((p) => rect(toXY(lat0, lon0, p.lat!, p.lon!), p.heading!, p.range!)).filter((q) => q.hw > 0 && q.hh > 0)
+  if (!planned.length) return { ...none, range }
+  const reach = Math.max(...planned.map(({ q }) => Math.hypot(q.hw, q.hh)))
+  const xs = planned.map(({ q }) => q.xy[0]), ys = planned.map(({ q }) => q.xy[1])
+  const again = new Set<number>(), spots: Coverage['spots'] = []
+  let cells = 0, open = 0
+  for (let x = Math.min(...xs) - reach; x <= Math.max(...xs) + reach; x += step) for (let y = Math.min(...ys) - reach; y <= Math.max(...ys) + reach; y += step) {
+    const mine = planned.filter(({ q }) => inside(q, x, y))
+    if (!mine.length) continue
+    cells++
+    const ok = taken.some((q) => inside(q, x, y))
+    spots.push({ x, y, ok })
+    if (!ok) { open++; for (const { i } of mine) again.add(i) }
+  }
+  return { again, cells, open, range, spots }
 }
 
 /** the points to fly again, as a route: the points of the photos asked for, and every point only passed through */
