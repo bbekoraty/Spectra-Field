@@ -202,3 +202,14 @@ of the wall (ground, cars). So the bottom is a height above take-off, not an aim
   the line between them, taken as straight up the slope; three or more: the plane through them. The ± shown assumes
   5 cm on each spot's height. Checked with made-up files only; the range and gimbal values of real photos aimed at a
   sloped surface have not been compared with a known pitch.
+
+## One heading for the whole route, and lines up the slope (17 Dec 2026, not flight-tested)
+
+- `Settings.fix` (0–3 quarter turns from the first face's up-slope direction; on by default in the solar route): every
+  face is flown with the aircraft facing that one way, so photos of both sides of a gable are the same way up. The
+  gimbal cannot tilt backwards or sideways, so with one heading every face is photographed straight down (−90°): the
+  view is off square by the pitch (15° modules → 15°). Rows still follow each face's slope at the set distance. On a
+  face a quarter turn from the heading the frame lies the other way and the grid is laid for that. A face more than
+  10° off the heading's square is flagged (`skew`). Off = each face faces up its own slope, gimbal tilted with it.
+- `Settings.lines`: `eave` (rows along the eave) or `slope` (lines up and down the slope); the same photos, another
+  order. Not offered with tile rows.

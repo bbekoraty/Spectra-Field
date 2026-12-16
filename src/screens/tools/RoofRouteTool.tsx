@@ -1,4 +1,4 @@
-import { BatteryMedium, Compass, Eye, HelpCircle, ImagePlus, Maximize, Minus, Plus, RotateCcw, Ruler, ScanLine, Trash2, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
+import { BatteryMedium, Compass, Eye, HelpCircle, ImagePlus, Maximize, Minus, ArrowUp, Plus, RotateCcw, Ruler, ScanLine, Trash2, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
 import { GuideSheet, GuideSteps } from './HelpGuide'
 import { GLARE_DEG, SOLAR_DEFAULTS, glareAngle, irGsdCm, irMaxDistance, laserSpots, slopeFrom, type Slope } from '../../lib/solarRoute'
 import { sunAt } from '../../lib/sun'
@@ -14,7 +14,7 @@ import { RoofPreview } from './RoofPreview'
 
 const CORNER: Key[] = ['rrEaveL', 'rrEaveR', 'rrRidgeR', 'rrRidgeL']
 const BLOCK: Record<Block, Key> = { 'no-laser': 'rrNoLaser', 'no-rel-alt': 'rrNoRelAlt', 'no-position': 'rrNoPosition', 'no-camera': 'rrNoCamera', corners: 'rrBadCorners', order: 'rrBadOrder', clearance: 'rrTooClose', travel: 'rrTravelLow', empty: 'rrBadCorners', 'tile-close': 'rrTileClose', gsd: 'soGsd' }
-const WARN: Record<Warn, Key> = { 'no-rtk': 'rrNoRtk', tilted: 'rrTilted', 'other-day': 'rrOtherDay', many: 'rrMany', 'not-wide': 'rrNotWide', 'pitch-doubt': 'rrPitchDoubt', 'lock-far': 'rrLockFar' }
+const WARN: Record<Warn, Key> = { 'no-rtk': 'rrNoRtk', tilted: 'rrTilted', 'other-day': 'rrOtherDay', many: 'rrMany', 'not-wide': 'rrNotWide', 'pitch-doubt': 'rrPitchDoubt', 'lock-far': 'rrLockFar', skew: 'hdSkew' }
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
 /** A number changed by − / + only, so the remote's keyboard is never needed. */
@@ -59,7 +59,7 @@ export function SlopeButton({ onPitch }: { onPitch(pitch: number): void }) {
 }
 
 export function RoofRouteTool({ solar = false }: { solar?: boolean }) {
-  const START: Settings = solar ? { ...DEFAULTS, ...SOLAR_DEFAULTS } : DEFAULTS
+  const START: Settings = solar ? { ...DEFAULTS, ...SOLAR_DEFAULTS, fix: 0 } : DEFAULTS
   const maxDistance = solar ? irMaxDistance(IR_GSD_MAX_CM) : 40
   const maxTilt = solar ? IR_MAX_TILT : 45
   const t = useT()
@@ -244,7 +244,7 @@ export function RoofRouteTool({ solar = false }: { solar?: boolean }) {
   const helpCard = help && <GuideSheet which={guide} onClose={() => setHelp(false)} />
   // the sun mirrored in the modules, now, at the place of the photo
   const glare = solar && plan && meta?.lat != null && meta.lon != null && plan.shots.length
-    ? (() => { const sun = sunAt(new Date(), meta.lat!, meta.lon!); return glareAngle(plan.heading, s.pitch ?? 0, Math.min(maxTilt, s.tilt), sun.azimuth, sun.elevation) })() : null
+    ? (() => { const sun = sunAt(new Date(), meta.lat!, meta.lon!); return glareAngle(plan.up, s.pitch ?? 0, s.fix != null ? 0 : Math.min(maxTilt, s.tilt), sun.azimuth, sun.elevation) })() : null
   if (!photo || !meta) {
     return <>
       <div className="banner">{t('rrUntested')}</div>
@@ -359,8 +359,28 @@ export function RoofRouteTool({ solar = false }: { solar?: boolean }) {
               <SlopeButton onPitch={(v) => set({ pitch: Math.max(1, Math.min(MAX_PITCH, v)), tilt: Math.min(maxTilt, v), travel: null })} />
               {plan?.pitchSeen != null && plan.pitchSeen !== s.pitch && <button className="btn sm" onClick={() => set({ pitch: plan.pitchSeen!, tilt: s.tilt === s.pitch ? Math.min(45, plan.pitchSeen!) : s.tilt, travel: null })}>{t('rrPitchSeen')} ≈ {plan.pitchSeen}°</button>}
             </>}
-          <Stepper label={t('rrTilt')} value={Math.min(maxTilt, s.tilt)} unit="°" step={s.pitch == null ? 5 : 1} min={0} max={maxTilt} onChange={(v) => set({ tilt: v, travel: null })} />
-          {solar && <div className="kv"><span>Gimbal</span><b>{(-90 + Math.min(maxTilt, s.tilt)).toFixed(0)}°{s.pitch != null ? ` · ${t('soOff')} ${Math.abs(s.pitch - Math.min(maxTilt, s.tilt)).toFixed(0)}°` : ''}</b></div>}
+          <div className="row">
+            <span className="muted grow">{t('hdFix')}</span>
+            <div className="seg small" role="group" aria-label={t('hdFix')}>
+              <button aria-pressed={s.fix == null} onClick={() => set({ fix: null, travel: null })}>{t('rrOff')}</button>
+              <button aria-pressed={s.fix != null} onClick={() => { if (s.fix == null) set({ fix: 0, manualYaw: false, travel: null }) }}>{t('rrOn')}</button>
+            </div>
+          </div>
+          {s.fix != null && <>
+            <div className="seg four" role="group" aria-label={t('hdTurn')}>
+              {[0, 1, 2, 3].map((k) => <button key={k} aria-pressed={s.fix === k} aria-label={`${k * 90}°`} onClick={() => set({ fix: k })}><ArrowUp size={18} style={{ transform: `rotate(${k * 90}deg)` }} /></button>)}
+            </div>
+            {route && route.photos > 0 && <div className="kv"><span>{t('rrHeading')}</span><b>{route.faces[0]!.heading.toFixed(0)}° {compass(route.faces[0]!.heading, th)} · gimbal −90°{s.pitch != null ? ` · ${t('soOff')} ${s.pitch.toFixed(0)}°` : ''}</b></div>}
+          </>}
+          {!s.tiles && <div className="row">
+            <span className="muted grow">{t('hdLines')}</span>
+            <div className="seg small" role="group" aria-label={t('hdLines')}>
+              <button aria-pressed={s.lines === 'eave'} onClick={() => set({ lines: 'eave' })}>{t('hdEave')}</button>
+              <button aria-pressed={s.lines === 'slope'} onClick={() => set({ lines: 'slope' })}>{t('hdSlope')}</button>
+            </div>
+          </div>}
+          {s.fix == null && <Stepper label={t('rrTilt')} value={Math.min(maxTilt, s.tilt)} unit="°" step={s.pitch == null ? 5 : 1} min={0} max={maxTilt} onChange={(v) => set({ tilt: v, travel: null })} />}
+          {solar && s.fix == null && <div className="kv"><span>Gimbal</span><b>{(-90 + Math.min(maxTilt, s.tilt)).toFixed(0)}°{s.pitch != null ? ` · ${t('soOff')} ${Math.abs(s.pitch - Math.min(maxTilt, s.tilt)).toFixed(0)}°` : ''}</b></div>}
           {glare != null && glare < GLARE_DEG && <div className="banner">{t('soGlare').replace('{a}', glare.toFixed(0))}</div>}
           {!solar && <><div className="row">
             <span className="muted grow">{t('rrTiles')}</span>
@@ -383,14 +403,14 @@ export function RoofRouteTool({ solar = false }: { solar?: boolean }) {
           {ref && typeof ref === 'object' && s.lock != null && plan && plan.lockTurn != null && (
             <div className="banner ok">{t('rrLocked')} {plan.heading.toFixed(1)}° ({plan.lockTurn >= 0 ? '+' : ''}{plan.lockTurn.toFixed(1)}° {t('rrFromCorners')}) · {t('rrPhotoFaced')} {ref.yaw.toFixed(1)}° {ref.angle >= 0 ? '+' : '−'} {Math.abs(ref.angle).toFixed(1)}°</div>
           )}
-          {!many && <div className="row">
+          {!many && s.fix == null && <div className="row">
             <span className="muted grow">{t('rrManual')}</span>
             <div className="seg small" role="group" aria-label={t('rrManual')}>
               <button aria-pressed={!s.manualYaw} onClick={() => set({ manualYaw: false })}>{t('rrOff')}</button>
               <button aria-pressed={s.manualYaw} onClick={() => set({ manualYaw: true })}>{t('rrOn')}</button>
             </div>
           </div>}
-          {s.manualYaw && !many && <div className="banner">{t('rrManualNote').replace('{s}', String(MANUAL_WAIT_S))}</div>}
+          {s.manualYaw && !many && s.fix == null && <div className="banner">{t('rrManualNote').replace('{s}', String(MANUAL_WAIT_S))}</div>}
           </>}
           <Stepper label={t('rrTrim')} value={s.trim} unit="°" step={0.1} min={-MAX_TRIM} max={MAX_TRIM} digits={1} onChange={(v) => set({ trim: Math.round(v * 10) / 10 })} />
           <div className="row">

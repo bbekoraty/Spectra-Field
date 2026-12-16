@@ -143,10 +143,20 @@ export interface Settings {
    * course is whole in at least one photo, and the rows step by whole courses from the eave. Null = off.
    */
   tiles: { length: number; spacing: number } | null
+  /**
+   * One heading for the whole route: quarter turns clockwise from the first face's up-slope direction (0–3). Every
+   * face is then photographed straight down with the aircraft facing that way, so the photos of both sides of a gable
+   * are the same way up. Null = each face faces up its own slope, the gimbal tilted with it.
+   */
+  fix: number | null
+  /** the heading itself, degrees: set by planRoofs from `fix`, not by the screen */
+  heading?: number | null
+  /** the lines flown: along the eave (rows, one above the other) or up and down the slope */
+  lines: 'eave' | 'slope'
   /** minutes one battery may fly the route for; the route is cut into files that each fit. Null = one file (≤ 150 points) */
   battery: number | null
 }
-export const DEFAULTS: Settings = { lens: 'tele', distance: 15, tilt: 0, pitch: null, topAbove: 0, travel: null, trim: 0, tiles: null, lock: null, manualYaw: false, battery: null }
+export const DEFAULTS: Settings = { lens: 'tele', distance: 15, tilt: 0, pitch: null, topAbove: 0, travel: null, trim: 0, tiles: null, lock: null, manualYaw: false, battery: null, fix: null, lines: 'eave' }
 /** what a battery spends besides the route itself: up to the travel height, out to the first point, back and down */
 export const BATTERY_ALLOW = 180
 export const BATTERY_DEFAULT = 25, BATTERY_MIN = 8, BATTERY_MAX = 40
@@ -173,7 +183,7 @@ export interface Shot {
   v: number; vAt: number
 }
 export type Block = 'gsd' | 'no-laser' | 'no-rel-alt' | 'no-position' | 'no-camera' | 'corners' | 'order' | 'clearance' | 'travel' | 'empty' | 'tile-close'
-export type Warn = 'no-rtk' | 'tilted' | 'other-day' | 'many' | 'not-wide' | 'pitch-doubt' | 'lock-far'
+export type Warn = 'no-rtk' | 'tilted' | 'other-day' | 'many' | 'not-wide' | 'pitch-doubt' | 'lock-far' | 'skew'
 export interface Plan {
   shots: Shot[]
   heading: number            // aircraft heading: up the slope
@@ -196,6 +206,8 @@ export interface Plan {
   /** tile mode: the course lines on the roof (bottom edge of each course), and how many courses are whole in a photo */
   courses: Array<[XYZ, XYZ]>
   tiles: { courses: number; whole: number; step: number; overlap: number } | null
+  /** the direction up the slope (the heading too, unless the route has one heading for all faces) */
+  up: number
   /** how far the reference photo turned the heading from what the corners gave (null: no lock, or it was too far off) */
   lockTurn: number | null
   manualYaw: boolean
@@ -312,24 +324,27 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
 
   const lens = LENSES.find((l) => l.key === s.lens)!
   const pitch = s.pitch == null ? 0 : Math.min(MAX_PITCH, Math.max(0, s.pitch))
-  const tilt = lens.key === 'ir' ? Math.min(IR_MAX_TILT, s.tilt) : s.tilt
+  // one heading for all faces: the gimbal cannot tilt backwards or sideways, so every face is seen straight down
+  const fixed = s.heading != null
+  const tilt = fixed ? 0 : lens.key === 'ir' ? Math.min(IR_MAX_TILT, s.tilt) : s.tilt
   const t = rad(tilt), th = rad(pitch)
   const aspect = lens.px[1] / lens.px[0], wEq = DIAG_35 / Math.hypot(1, aspect)
   // the frame on the roof's surface: along the eave, and up the slope (longer when the view is not square to the roof)
-  const fw = (s.distance * wEq) / lens.focal35, fh = (s.distance * wEq * aspect) / lens.focal35 / Math.cos(th - t)
-  const fv = fh * Math.cos(th)                       // the same, measured on the ground plan
+  const fW = (s.distance * wEq) / lens.focal35, fH = fW * aspect
+  let fw = fW, fh = fH / Math.cos(th - t)
+  let fv = fh * Math.cos(th)                         // the same, measured on the ground plan
   const above = s.distance * Math.cos(t)             // camera above the spot it looks at
   // nearest to the roof: square to the surface with a pitch; down to the highest point in a flat plan
   const clearance = s.pitch == null ? above - s.topAbove : s.distance * Math.cos(th - t)
   if (clearance < MIN_CLEARANCE - 1e-9) blocks.push('clearance')
-  if (lens.key === 'ir' && (fw / lens.px[0]) * 100 > IR_GSD_MAX_CM + 1e-9) blocks.push('gsd')
+  if (lens.key === 'ir' && (fW / lens.px[0]) * 100 > IR_GSD_MAX_CM + 1e-9) blocks.push('gsd')
   const base = level?.level ?? 0
 
   const empty = (): Plan => {
     const height = base + above, travel = s.travel ?? Math.ceil(height + TRAVEL_DEFAULT)
     if (travel < height + MIN_TRAVEL_ABOVE - 1e-9 && !blocks.includes('travel')) blocks.push('travel')
-    return { shots: [], heading: 0, gimbalPitch: -90 + tilt, height, heightMin: height, roofLevel: base, clearance, travel, frame: [fw, fh], mmPerPx: (fw / lens.px[0]) * 1000,
-      rows: 0, cols: 0, lengthM: 0, seconds: 0, face: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], eave: { v: 0, height: base }, ridge: { v: 0, height: base }, pitchSeen: null, courses: [], tiles: null, lockTurn: null, manualYaw: s.manualYaw, blocks, warns }
+    return { shots: [], heading: 0, gimbalPitch: -90 + tilt, height, heightMin: height, roofLevel: base, clearance, travel, frame: [fw, fh], mmPerPx: (fW / lens.px[0]) * 1000,
+      rows: 0, cols: 0, lengthM: 0, seconds: 0, up: 0, face: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], eave: { v: 0, height: base }, ridge: { v: 0, height: base }, pitchSeen: null, courses: [], tiles: null, lockTurn: null, manualYaw: s.manualYaw, blocks, warns }
   }
   if (!cam || corners.length !== 4) { if (cam && corners.length !== 4) blocks.push('corners'); return empty() }
   const face = layFace(cam, corners, pitch)
@@ -345,6 +360,13 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
   const tr = rad((lockTurn ?? 0) + Math.max(-MAX_TRIM, Math.min(MAX_TRIM, s.trim || 0)))
   const cw = (a: XY): XY => [a[0] * Math.cos(tr) + a[1] * Math.sin(tr), -a[0] * Math.sin(tr) + a[1] * Math.cos(tr)]
   const u = cw(u0), v = cw(v0)
+  const up = norm180(deg(Math.atan2(v[0], v[1])))
+  if (fixed) {
+    // the aircraft faces the route's heading: on this face that is some quarter turn from up the slope
+    const rel = norm180(s.heading! - up), quarter = Math.round(rel / 90)
+    if (Math.abs(rel - 90 * quarter) > MAX_TRIM) warns.push('skew')
+    if (quarter % 2 !== 0) { fw = fH; fh = fW / Math.cos(th); fv = fh * Math.cos(th) }   // the frame lies the other way on the face
+  }
   const z = (p: XY) => heightOn(sl, p)
   const xyz = (p: XY): XYZ => [p[0], p[1], z(p)]
 
@@ -370,16 +392,19 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
   } else vs = centres(vMin, vMax, fv)
   const world = (a: number, b: number): XY => add(add(el, u, a), v, b)
   const shots: Shot[] = []
-  vs.forEach((b, row) => {
-    const line = us.map((a, col) => ({ a, col })).filter(({ a }) => touches(q, [[a - fw / 2, b - fv / 2], [a + fw / 2, b - fv / 2], [a + fw / 2, b + fv / 2], [a - fw / 2, b + fv / 2]]))
-    if (shots.length && line.length) {   // start each row at the end nearest to where the last one stopped
+  const hit = (a: number, b: number) => touches(q, [[a - fw / 2, b - fv / 2], [a + fw / 2, b - fv / 2], [a + fw / 2, b + fv / 2], [a - fw / 2, b + fv / 2]])
+  const bySlope = s.lines === 'slope' && !s.tiles
+  // the lines flown: rows along the eave, one above the other; or lines up and down the slope, one beside the other
+  const lines = bySlope ? us.map((a) => vs.filter((b) => hit(a, b)).map((b) => ({ a, b }))) : vs.map((b) => us.filter((a) => hit(a, b)).map((a) => ({ a, b })))
+  lines.filter((l) => l.length).forEach((line, row) => {
+    if (shots.length) {   // start each line at the end nearest to where the last one stopped
       const last = shots[shots.length - 1]!.target
-      const d = (a: number) => Math.hypot(...sub(world(a, b), [last[0], last[1]]))
-      if (d(line[line.length - 1]!.a) < d(line[0]!.a)) line.reverse()
+      const d = (c: { a: number; b: number }) => Math.hypot(...sub(world(c.a, c.b), [last[0], last[1]]))
+      if (d(line[line.length - 1]!) < d(line[0]!)) line.reverse()
     }
-    for (const { a, col } of line) {
+    for (const { a, b } of line) {
       const target = world(a, b), back = s.distance * Math.sin(t)
-      shots.push({ target: xyz(target), at: add(target, v, -back), height: base + z(target) + above, row, col, v: b, vAt: b - back,
+      shots.push({ target: xyz(target), at: add(target, v, -back), height: base + z(target) + above, row, col: bySlope ? vs.indexOf(b) : us.indexOf(a), v: b, vAt: b - back,
         frame: [xyz(world(a - fw / 2, b + fv / 2)), xyz(world(a + fw / 2, b + fv / 2)), xyz(world(a + fw / 2, b - fv / 2)), xyz(world(a - fw / 2, b - fv / 2))] })
     }
   })
@@ -409,8 +434,8 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
   if (s.pitch != null && seen != null && Math.abs(seen - pitch) > PITCH_DOUBT) warns.push('pitch-doubt')
   const lengthM = shots.slice(1).reduce((sum, x, i) => sum + Math.hypot(x.at[0] - shots[i]!.at[0], x.at[1] - shots[i]!.at[1], x.height - shots[i]!.height), 0)
   return {
-    shots, heading: norm180(deg(Math.atan2(v[0], v[1]))), gimbalPitch: -90 + tilt, height, heightMin, roofLevel: base, clearance, travel,
-    frame: [fw, fh], mmPerPx: (fw / lens.px[0]) * 1000, rows: vs.length, cols: us.length,
+    shots, heading: fixed ? norm180(s.heading!) : up, up, gimbalPitch: -90 + tilt, height, heightMin, roofLevel: base, clearance, travel,
+    frame: [fw, fh], mmPerPx: (fW / lens.px[0]) * 1000, rows: bySlope ? us.length : vs.length, cols: bySlope ? vs.length : us.length,
     lengthM, seconds: Math.round(lengthM / SPEED + shots.length * (HOVER_S + 5) + (s.manualYaw ? MANUAL_WAIT_S : 0)), face: [xyz(el), xyz(er), xyz(rr), xyz(rl)],
     eave: { v: vMin, height: base + Math.min(z(el), z(er)) }, ridge: { v: vMax, height: base + Math.max(z(rr), z(rl)) + (s.pitch == null ? s.topAbove : 0) },
     pitchSeen: seen, courses, tiles, lockTurn, manualYaw: s.manualYaw, blocks, warns,
@@ -479,7 +504,10 @@ export interface RoofRoute extends WpPlan {
  */
 export function planRoofs(m: PhotoMeta, faces: Px[][], s: Settings, now: Date = new Date()): RoofRoute {
   const list = faces.length ? faces.slice(0, MAX_FACES) : [[]]
-  const manualYaw = s.manualYaw && list.length === 1
+  const manualYaw = s.manualYaw && list.length === 1 && s.fix == null
+  // one heading for the route: so many quarter turns from the first face's up-slope direction
+  const heading = s.fix == null ? null : norm180(planRoof(m, list[0]!, { ...s, heading: null, travel: null }, now).up + 90 * s.fix)
+  s = { ...s, heading }
   const first = list.map((c) => planRoof(m, c, { ...s, manualYaw, travel: null }, now))
   const top = Math.max(...first.map((p) => p.height))
   const travel = s.travel ?? Math.ceil(top + TRAVEL_DEFAULT)

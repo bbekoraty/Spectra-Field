@@ -179,6 +179,12 @@ const SolarGsd = () => <Art>
   <Dim x0={22} y0={30} x1={22} y1={96} text="≤ 29.5 m" color={RED} />
   <text x={168} y={52} {...strong}>T + V</text>
 </Art>
+const OneHeading = () => <Art>
+  <rect x={20} y={10} width={200} height={130} rx={6} fill={SOFT} />
+  <path d="M44 124H196V75H44Z" fill="rgba(79,91,255,.14)" stroke={ACC} strokeWidth={2} /><path d="M44 75H196V26H44Z" fill="rgba(79,91,255,.08)" stroke={ACC} strokeWidth={2} />
+  <path d="M44 75H196" stroke={INK} strokeWidth={3} />
+  {[[90, 100], [150, 100], [90, 50], [150, 50]].map(([x, y]) => <path key={`${x}${y}`} d={`M${x} ${y! + 12}V${y! - 12}m-6 7l6-7 6 7`} stroke={ORANGE} strokeWidth={2.2} fill="none" strokeLinecap="round" strokeLinejoin="round" />)}
+</Art>
 /* ---- after the flight ---- */
 const CheckRoute = () => <Art>
   <path d="M70 22h70l30 30v76H70Z" fill={SOFT} stroke={INK} strokeWidth={2} strokeLinejoin="round" />
@@ -220,7 +226,7 @@ function steps(which: Guide, t: (k: Key) => string): Array<{ art: ReactNode; tex
   if (which === 'slope') return [{ art: <SlopeAim />, text: 'hs1' }, { art: <SlopeThree />, text: 'hs2' }]
   if (which === 'solar') return [
     { art: <RoofPhoto />, text: 'hr1' }, { art: <RoofCorners eave={t('hEave')} ridge={t('hRidge')} />, text: 'hr2' }, { art: <SlopeAim />, text: 'ho3' },
-    { art: <SolarSquare />, text: 'ho1' }, { art: <SolarGsd />, text: 'ho2' }, { art: <RoofFaces />, text: 'hr8' }, { art: <Batteries />, text: 'hr9' }, { art: <Flow />, text: 'hr7' },
+    { art: <SolarGsd />, text: 'ho2' }, { art: <RoofFaces />, text: 'hr8' }, { art: <OneHeading />, text: 'ho4' }, { art: <SolarSquare />, text: 'ho1' }, { art: <Batteries />, text: 'hr9' }, { art: <Flow />, text: 'hr7' },
   ]
   return which === 'wall'
     ? [

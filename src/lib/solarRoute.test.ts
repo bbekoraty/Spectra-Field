@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { strFromU8, unzipSync } from 'fflate'
 import type { PhotoMeta } from './photoMeta'
-import { DEFAULTS, IR_GSD_MAX_CM, cameraOf, planRoofs, roofRouteKmz, toLonLat, toPhoto, type Px, type Settings } from './roofRoute'
+import { DEFAULTS, IR_GSD_MAX_CM, cameraOf, norm180, planRoofs, roofRouteKmz, toLonLat, toPhoto, type Px, type Settings } from './roofRoute'
 import { readRouteKmz } from './flightCheck'
 import { SOLAR_DEFAULTS, glareAngle, irGsdCm, irMaxDistance, laserSpots, slopeFrom } from './solarRoute'
 
@@ -78,6 +78,54 @@ describe('the thermal route', () => {
   it('the gimbal never looks up past −70°, however steep the modules', () => {
     const r = planRoofs(m, [SOUTH], { ...s, pitch: 30, tilt: 30 })
     expect(r.faces[0]!.gimbalPitch).toBe(-70)
+  })
+})
+
+describe('one heading for the whole route', () => {
+  const m = photo({})
+  const cam = cameraOf(m)!
+  const px = (g: [number, number][]) => g.map((p) => toPhoto(cam, p)) as Px[]
+  const SOUTH = px([[-8, -5], [8, -5], [8, 0], [-8, 0]]), NORTH = px([[8, 5], [-8, 5], [-8, 0], [8, 0]])
+  const s: Settings = { ...DEFAULTS, ...SOLAR_DEFAULTS, distance: 12, fix: 0 }
+  const covered = (f: (typeof r)['faces'][number], y0: number, y1: number) => {
+    for (let x = -7.9; x < 8; x += 0.7) for (let y = y0 + 0.1; y < y1; y += 0.6)
+      expect(f.shots.some((sh) => { const xs = sh.frame.map((c) => c[0]), ys = sh.frame.map((c) => c[1]); return x >= Math.min(...xs) - 1e-6 && x <= Math.max(...xs) + 1e-6 && y >= Math.min(...ys) - 1e-6 && y <= Math.max(...ys) + 1e-6 }), `x ${x.toFixed(1)} y ${y.toFixed(1)}`).toBe(true)
+  }
+  const r = planRoofs(m, [SOUTH, NORTH], s)
+  it('both sides of a gable are flown facing the same way, looking straight down', () => {
+    expect(r.blocks).toEqual([]); expect(r.warns).not.toContain('skew')
+    const hs = r.shots.filter((x) => !x.transit).map((x) => x.heading!)
+    expect(Math.max(...hs.map((h) => Math.abs(norm180(h - hs[0]!))))).toBeLessThan(1e-9)
+    expect(Math.abs(norm180(hs[0]! - r.faces[0]!.up))).toBeLessThan(1e-9)
+    expect(Math.abs(Math.abs(norm180(r.faces[1]!.up - r.faces[0]!.up)) - 180)).toBeLessThan(1)
+    expect(r.faces.every((f) => f.gimbalPitch === -90)).toBe(true)
+    // straight above each spot, the set distance above it
+    for (const f of r.faces) for (const x of f.shots) { expect(x.at[0]).toBeCloseTo(x.target[0], 9); expect(x.at[1]).toBeCloseTo(x.target[1], 9); expect(x.height - f.roofLevel - x.target[2]).toBeCloseTo(12, 9) }
+    covered(r.faces[0]!, -5, 0); covered(r.faces[1]!, 0, 5)
+    const way = strFromU8(unzipSync(roofRouteKmz(r, s, m)[0]!)['wpmz/waylines.wpml']!)
+    expect(new Set([...way.matchAll(/<wpml:waypointHeadingAngle>([^<]*)</g)].map((x) => x[1])).size).toBe(1)
+    expect(way).not.toContain('<wpml:gimbalPitchRotateAngle>-75<')
+  })
+  it('a quarter turn: facing along the ridge, the frame lies the other way and still covers the face', () => {
+    const q = planRoofs(m, [SOUTH, NORTH], { ...s, fix: 1 })
+    expect(Math.abs(norm180(q.faces[0]!.heading - r.faces[0]!.heading - 90))).toBeLessThan(1e-9)
+    expect(q.faces[0]!.frame[0]).toBeCloseTo(r.faces[0]!.frame[1] * Math.cos((15 * Math.PI) / 180), 6)
+    expect(q.faces[0]!.frame[0]).toBeLessThan(r.faces[0]!.frame[0])
+    covered(q.faces[0]!, -5, 0); covered(q.faces[1]!, 0, 5)
+  })
+  it('lines up and down the slope: the same photos, flown the other way', () => {
+    const e = planRoofs(m, [SOUTH], s), l = planRoofs(m, [SOUTH], { ...s, lines: 'slope' })
+    expect(l.photos).toBe(e.photos)
+    const key = (x: { target: number[] }) => `${x.target[0]!.toFixed(3)},${x.target[1]!.toFixed(3)}`
+    expect(new Set(l.faces[0]!.shots.map(key))).toEqual(new Set(e.faces[0]!.shots.map(key)))
+    const a = l.faces[0]!.shots[0]!, b = l.faces[0]!.shots[1]!, c = e.faces[0]!.shots[0]!, d = e.faces[0]!.shots[1]!
+    expect(a.target[0]).toBeCloseTo(b.target[0], 6); expect(a.target[1]).not.toBeCloseTo(b.target[1], 1)
+    expect(c.target[1]).toBeCloseTo(d.target[1], 6)
+    expect(l.faces[0]!.rows).toBe(e.faces[0]!.cols)
+  })
+  it('a face not square to the heading is flagged', () => {
+    const SKEW = px([[-8, -5], [8, -1], [7, 3], [-9, -1]])
+    expect(planRoofs(m, [SOUTH, SKEW], s).warns).toContain('skew')
   })
 })
 
