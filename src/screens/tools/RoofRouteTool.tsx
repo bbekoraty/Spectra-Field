@@ -59,7 +59,7 @@ export function SlopeButton({ onPitch }: { onPitch(pitch: number): void }) {
 }
 
 export function RoofRouteTool({ solar = false }: { solar?: boolean }) {
-  const START: Settings = solar ? { ...DEFAULTS, ...SOLAR_DEFAULTS, fix: 0 } : DEFAULTS
+  const START: Settings = solar ? { ...DEFAULTS, ...SOLAR_DEFAULTS } : DEFAULTS
   const maxDistance = solar ? irMaxDistance(IR_GSD_MAX_CM) : 40
   const maxTilt = solar ? IR_MAX_TILT : 45
   const t = useT()

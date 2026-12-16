@@ -205,7 +205,8 @@ of the wall (ground, cars). So the bottom is a height above take-off, not an aim
 
 ## One heading for the whole route, and lines up the slope (17 Dec 2026, not flight-tested)
 
-- `Settings.fix` (0–3 quarter turns from the first face's up-slope direction; on by default in the solar route): every
+- `Settings.fix` (0–3 quarter turns from the first face's up-slope direction; off by default: square to the modules matters more,
+  and SPECTRA can turn the photos for viewing from the heading in each file): every
   face is flown with the aircraft facing that one way, so photos of both sides of a gable are the same way up. The
   gimbal cannot tilt backwards or sideways, so with one heading every face is photographed straight down (−90°): the
   view is off square by the pitch (15° modules → 15°). Rows still follow each face's slope at the set distance. On a
