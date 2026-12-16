@@ -54,9 +54,11 @@ describe('the thermal route', () => {
   const SOUTH = px([[-8, -5], [8, -5], [8, 0], [-8, 0]]), NORTH = px([[8, 5], [-8, 5], [-8, 0], [8, 0]])
   const s: Settings = { ...DEFAULTS, ...SOLAR_DEFAULTS }
   it('3 cm a pixel at about 30 m, and no route beyond it', () => {
+    // the real file of 9 Dec 2026 was taken 66.7 m from the modules: 6.8 cm a pixel
+    expect(irGsdCm(66.676)).toBeGreaterThan(6.6); expect(irGsdCm(66.676)).toBeLessThan(6.9)
     expect(irGsdCm(20)).toBeGreaterThan(1.9); expect(irGsdCm(20)).toBeLessThan(2.1)
     expect(irGsdCm(irMaxDistance(IR_GSD_MAX_CM))).toBeLessThanOrEqual(3)
-    expect(irMaxDistance(IR_GSD_MAX_CM)).toBe(30)
+    expect(irMaxDistance(IR_GSD_MAX_CM)).toBe(29.5)
     expect(planRoofs(m, [SOUTH], { ...s, distance: 32 }).blocks).toContain('gsd')
     expect(planRoofs(m, [SOUTH], s).blocks).toEqual([])
   })

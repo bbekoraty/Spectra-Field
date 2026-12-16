@@ -176,7 +176,7 @@ const SolarGsd = () => <Art>
   {[72, 104, 136, 168].map((x) => <path key={x} d={`M${x} 96V130`} stroke={MUTE} strokeWidth={1.2} />)}
   <path d="M120 34L70 96M120 34L170 96" {...dash} />
   <Drone x={120} y={26} />
-  <Dim x0={22} y0={30} x1={22} y1={96} text="≤ 30 m" color={RED} />
+  <Dim x0={22} y0={30} x1={22} y1={96} text="≤ 29.5 m" color={RED} />
   <text x={168} y={52} {...strong}>T + V</text>
 </Art>
 /* ---- after the flight ---- */

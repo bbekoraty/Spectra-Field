@@ -188,10 +188,11 @@ of the wall (ground, cars). So the bottom is a height above take-off, not an aim
 
 ## Solar thermal route and pitch measure (17 Dec 2026, not flight-tested)
 
-- Solar thermal route (`#/t/solar`): the roof route with the thermal lens (`LENSES` key `ir`: 640 × 512, 53 mm
-  equivalent, from DJI's specification, **not yet checked against a real M4T `_T` file**). Same overview photo, four
+- Solar thermal route (`#/t/solar`): the roof route with the thermal lens (`LENSES` key `ir`: 640 × 512, 52 mm
+  equivalent, as the real M4T file `DJI_20261209102739_0068_T.JPG` gives it: 12.0 mm lens, 1280 × 1024 written from
+  the 640 sensor; the pair is named `_T` / `_V`). Same overview photo, four
   corners, faces, battery files and preview. Differences: every point keeps the thermal and the visible photo
-  (`imageFormat` / `payloadLensIndex` `visable,ir`, zoom action 24 mm); distance 5–30 m, blocked beyond 3 cm per
+  (`imageFormat` / `payloadLensIndex` `visable,ir`, zoom action 24 mm); distance 5–29.5 m, blocked beyond 3 cm per
   pixel (`IR_GSD_MAX_CM`, as SPECTRA's thermal-resolution check); pitch on by default (15°), gimbal square to the
   modules but never above −70° (`IR_MAX_TILT` 20°: SPECTRA's module plan needs photos steeper than −70°); a warning
   when the sun's mirror image in the modules is within 20° of the camera's line of sight at the time of planning.

@@ -215,7 +215,7 @@ const T = {
   hs1: ['เล็งกลางจอที่ขอบล่างของแผง ถ่าย แล้วเล็งขอบบน ถ่าย (ลอยจุดเดียว)', 'Centre the screen low on the modules, shoot; then high on them, shoot (one hover)'],
   hs2: ['ยิ่งสองจุดห่างกัน ยิ่งแม่น · จุดที่ 3 ด้านข้างทำให้ไม่ต้องเล็งตรงแนวลาด', 'The further apart the spots, the surer · a third spot to the side means no need to aim straight up the slope'],
   ho1: ['กล้องตั้งฉากกับแผง แต่ไม่เงยเกิน −70°', 'The camera square to the modules, never looking up past −70°'],
-  ho2: ['ระยะไม่เกิน 30 m: หนึ่งพิกเซลไม่เกิน 3 cm · เก็บภาพ T และ V ทุกจุด', '30 m at most: a pixel covers 3 cm or less · a T and a V photo at every point'],
+  ho2: ['ระยะไม่เกิน 29.5 m: หนึ่งพิกเซลไม่เกิน 3 cm · เก็บภาพ T และ V ทุกจุด', '29.5 m at most: a pixel covers 3 cm or less · a T and a V photo at every point'],
   ho3: ['ใส่ความชันของแผง: พิมพ์เอง หรือวัดจากภาพเลเซอร์', 'Enter the modules\' pitch: type it, or measure it from laser photos'],
   toolFacade: ['เส้นทางถ่ายผนัง', 'Wall close-up route'],
   frUntested: ['ยังไม่ผ่านการทดสอบบินจริง — ลองกับผนังที่โล่งก่อน ห้ามใช้ครั้งแรกกับอาคารลูกค้า', 'Not flight-tested yet — try it on a wall in the open first, never first on a customer building'],
