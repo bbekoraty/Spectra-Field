@@ -1,17 +1,19 @@
-import { BatteryMedium, Compass, Eye, HelpCircle, ImagePlus, Maximize, Minus, Plus, RotateCcw, ScanLine, Trash2, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
+import { BatteryMedium, Compass, Eye, HelpCircle, ImagePlus, Maximize, Minus, Plus, RotateCcw, Ruler, ScanLine, Trash2, Undo2, ZoomIn, ZoomOut } from 'lucide-react'
 import { GuideSheet, GuideSteps } from './HelpGuide'
+import { GLARE_DEG, SOLAR_DEFAULTS, glareAngle, irGsdCm, irMaxDistance, laserSpots, slopeFrom, type Slope } from '../../lib/solarRoute'
+import { sunAt } from '../../lib/sun'
 import { useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import { useLang, useT, type Key } from '../../lib/i18n'
 import { addRoute, fileName, saveToDevice } from '../../lib/library'
 import { readPhotoMeta, type PhotoMeta } from '../../lib/photoMeta'
-import { BATTERY_ALLOW, BATTERY_DEFAULT, BATTERY_MAX, BATTERY_MIN, DEFAULTS, MANUAL_WAIT_S, MAX_FACES, MAX_PITCH, MAX_TRIM, MIN_CLEARANCE, MIN_TRAVEL_ABOVE, cameraOf, photoHeading, planRoofs, roofLevel, roofRouteKmz, toPhoto, type Block, type Px, type Settings, type Warn } from '../../lib/roofRoute'
+import { BATTERY_ALLOW, BATTERY_DEFAULT, BATTERY_MAX, BATTERY_MIN, DEFAULTS, IR_GSD_MAX_CM, IR_MAX_TILT, MANUAL_WAIT_S, MAX_FACES, MAX_PITCH, MAX_TRIM, MIN_CLEARANCE, MIN_TRAVEL_ABOVE, cameraOf, photoHeading, planRoofs, roofLevel, roofRouteKmz, toPhoto, type Block, type Px, type Settings, type Warn } from '../../lib/roofRoute'
 import { combine, photoAngle } from '../../lib/tileAngle'
 import { fmtDate } from '../../lib/geo'
 import { compass } from './SunTool'
 import { RoofPreview } from './RoofPreview'
 
 const CORNER: Key[] = ['rrEaveL', 'rrEaveR', 'rrRidgeR', 'rrRidgeL']
-const BLOCK: Record<Block, Key> = { 'no-laser': 'rrNoLaser', 'no-rel-alt': 'rrNoRelAlt', 'no-position': 'rrNoPosition', 'no-camera': 'rrNoCamera', corners: 'rrBadCorners', order: 'rrBadOrder', clearance: 'rrTooClose', travel: 'rrTravelLow', empty: 'rrBadCorners', 'tile-close': 'rrTileClose' }
+const BLOCK: Record<Block, Key> = { 'no-laser': 'rrNoLaser', 'no-rel-alt': 'rrNoRelAlt', 'no-position': 'rrNoPosition', 'no-camera': 'rrNoCamera', corners: 'rrBadCorners', order: 'rrBadOrder', clearance: 'rrTooClose', travel: 'rrTravelLow', empty: 'rrBadCorners', 'tile-close': 'rrTileClose', gsd: 'soGsd' }
 const WARN: Record<Warn, Key> = { 'no-rtk': 'rrNoRtk', tilted: 'rrTilted', 'other-day': 'rrOtherDay', many: 'rrMany', 'not-wide': 'rrNotWide', 'pitch-doubt': 'rrPitchDoubt', 'lock-far': 'rrLockFar' }
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
@@ -33,7 +35,33 @@ export function Stepper({ label, value, unit, step, min, max, digits, onChange }
  * every frame drawn on the photo, export the route for DJI Pilot 2. The limits (5 m from the roof, travel height
  * 2 m above the route, no export without the laser) are fixed in lib/roofRoute.ts.
  */
-export function RoofRouteTool() {
+/** the pitch measured from photos aimed at the surface with the laser (lib/solarRoute.ts): a button and its result */
+export function SlopeButton({ onPitch }: { onPitch(pitch: number): void }) {
+  const t = useT()
+  const [got, setGot] = useState<Slope | 'busy' | 'error' | 'few' | null>(null)
+  const read = async (files: FileList) => {
+    setGot('busy')
+    try {
+      const { spots, error } = laserSpots(await Promise.all(Array.from(files).slice(0, 6).map((f) => readPhotoMeta(f))))
+      const sl = error ? null : slopeFrom(spots)
+      if (!sl) { setGot(error || spots.length >= 2 ? 'error' : 'few'); return }
+      setGot(sl); onPitch(Math.round(sl.pitch))
+    } catch { setGot('error') }
+  }
+  return <>
+    <label className="btn sm block"><Ruler size={17} /> {t('slMeasure')}
+      <input type="file" accept="image/jpeg" multiple hidden onChange={(e) => { if (e.target.files?.length) void read(e.target.files); e.target.value = '' }} /></label>
+    {got === 'busy' && <div className="muted">{t('reading')}</div>}
+    {got === 'few' && <div className="err">{t('slFew')}</div>}
+    {got === 'error' && <div className="err">{t('slBad')}</div>}
+    {got && typeof got === 'object' && <div className="banner ok">{t('slGot')} {got.pitch.toFixed(1)}° ± {got.err.toFixed(1)}° · {got.run.toFixed(1)} m</div>}
+  </>
+}
+
+export function RoofRouteTool({ solar = false }: { solar?: boolean }) {
+  const START: Settings = solar ? { ...DEFAULTS, ...SOLAR_DEFAULTS } : DEFAULTS
+  const maxDistance = solar ? irMaxDistance(IR_GSD_MAX_CM) : 40
+  const maxTilt = solar ? IR_MAX_TILT : 45
   const t = useT()
   const th = useLang() === 'th'
   const [photo, setPhoto] = useState<{ url: string; name: string; meta: PhotoMeta } | null>(null)
@@ -43,7 +71,7 @@ export function RoofRouteTool() {
   const [active, setActive] = useState(0)
   const corners = faces[active] ?? []
   const setCorners = (next: Px[] | ((c: Px[]) => Px[])) => setFaces((fs) => fs.map((c, i) => (i === active ? (typeof next === 'function' ? next(c) : next) : c)))
-  const [s, setS] = useState<Settings>(DEFAULTS)
+  const [s, setS] = useState<Settings>(START)
   const [name, setName] = useState('')
   const [help, setHelp] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -65,8 +93,8 @@ export function RoofRouteTool() {
       const meta = await readPhotoMeta(file)
       if (!meta.width || !meta.height) throw new Error('size')
       setPhoto({ url: URL.createObjectURL(file), name: file.name, meta })
-      setFaces([[]]); setActive(0); setS(DEFAULTS); setVb(null); setMeasured(null); setRef(null)
-      setName(`Roof ${file.name.replace(/\.[^.]+$/, '').replace(/^DJI_/, '').slice(0, 14)}`)
+      setFaces([[]]); setActive(0); setS(START); setVb(null); setMeasured(null); setRef(null)
+      setName(`${solar ? 'Solar' : 'Roof'} ${file.name.replace(/\.[^.]+$/, '').replace(/^DJI_/, '').slice(0, 14)}`)
     } catch { setError(t('rrNotDji')) }
   }
 
@@ -199,7 +227,7 @@ export function RoofRouteTool() {
     if (!route || !meta || !ready) return
     setBusy(true); setError(null)
     try {
-      const title = name.trim() || 'Roof route', files = roofRouteKmz(route, s, meta)
+      const title = name.trim() || (solar ? 'Solar route' : 'Roof route'), files = roofRouteKmz(route, s, meta)
       let last = ''
       for (let n = 0; n < files.length; n++) {
         const part = files.length > 1 ? `${title} ${n + 1}of${files.length}` : title
@@ -212,7 +240,11 @@ export function RoofRouteTool() {
   }
 
   const input = <input type="file" accept="image/jpeg" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void pick(f); e.target.value = '' }} />
-  const helpCard = help && <GuideSheet which="roof" onClose={() => setHelp(false)} />
+  const guide = solar ? 'solar' : 'roof'
+  const helpCard = help && <GuideSheet which={guide} onClose={() => setHelp(false)} />
+  // the sun mirrored in the modules, now, at the place of the photo
+  const glare = solar && plan && meta?.lat != null && meta.lon != null && plan.shots.length
+    ? (() => { const sun = sunAt(new Date(), meta.lat!, meta.lon!); return glareAngle(plan.heading, s.pitch ?? 0, Math.min(maxTilt, s.tilt), sun.azimuth, sun.elevation) })() : null
   if (!photo || !meta) {
     return <>
       <div className="banner">{t('rrUntested')}</div>
@@ -224,7 +256,7 @@ export function RoofRouteTool() {
           <button className="help" aria-label={t('rrHow')} aria-expanded={help} onClick={() => setHelp(!help)}><HelpCircle size={18} /></button>
         </div>
       </div>
-      <GuideSteps which="roof" />
+      <GuideSteps which={guide} />
       {helpCard}
     </>
   }
@@ -306,27 +338,31 @@ export function RoofRouteTool() {
         </section>
         {helpCard}
         <section className="card">
-          <div className="seg">
+          {!solar && <div className="seg">
             <button aria-pressed={s.lens === 'tele'} onClick={() => set({ lens: 'tele' })}>168 mm · 7x</button>
             <button aria-pressed={s.lens === 'mid'} onClick={() => set({ lens: 'mid' })}>70 mm · 2.9x</button>
-          </div>
+          </div>}
           <div className="row"><span className="muted grow">{t('rrDistance')}</span><span className="pill mono">{s.distance.toFixed(1)} m</span></div>
-          <input className="range" type="range" min={MIN_CLEARANCE} max={40} step={0.5} value={s.distance} onChange={(e) => set({ distance: Number(e.target.value), travel: null })} aria-label={t('rrDistance')} />
+          <input className="range" type="range" min={MIN_CLEARANCE} max={maxDistance} step={0.5} value={s.distance} onChange={(e) => set({ distance: Number(e.target.value), travel: null })} aria-label={t('rrDistance')} />
+          {solar && <div className="kv"><span>GSD</span><b>{irGsdCm(s.distance).toFixed(1)} cm/px (≤ {IR_GSD_MAX_CM}) · MFOV {(irGsdCm(s.distance) * 3).toFixed(1)} cm</b></div>}
           <div className="row">
             <span className="muted grow">{t('rrPitch')}</span>
             <div className="seg small" role="group" aria-label={t('rrPitch')}>
               <button aria-pressed={s.pitch == null} onClick={() => set({ pitch: null, tilt: 0, travel: null })}>{t('rrOff')}</button>
-              <button aria-pressed={s.pitch != null} onClick={() => { if (s.pitch == null) { const p = plan?.pitchSeen ?? 30; set({ pitch: p, tilt: Math.min(45, p), travel: null }) } }}>{t('rrOn')}</button>
+              <button aria-pressed={s.pitch != null} onClick={() => { if (s.pitch == null) { const p = plan?.pitchSeen ?? 30; set({ pitch: p, tilt: Math.min(maxTilt, p), travel: null }) } }}>{t('rrOn')}</button>
             </div>
           </div>
           {s.pitch == null
             ? <Stepper label={t('rrTopAbove')} value={s.topAbove} unit="m" step={0.5} min={0} max={15} onChange={(v) => set({ topAbove: v })} />
             : <>
-              <Stepper label={t('rrPitchDeg')} value={s.pitch} unit="°" step={1} min={1} max={MAX_PITCH} onChange={(v) => set({ pitch: v, tilt: s.tilt === s.pitch ? Math.min(45, v) : s.tilt, travel: null })} />
+              <Stepper label={t('rrPitchDeg')} value={s.pitch} unit="°" step={1} min={1} max={MAX_PITCH} onChange={(v) => set({ pitch: v, tilt: s.tilt === Math.min(maxTilt, s.pitch!) ? Math.min(maxTilt, v) : s.tilt, travel: null })} />
+              <SlopeButton onPitch={(v) => set({ pitch: Math.max(1, Math.min(MAX_PITCH, v)), tilt: Math.min(maxTilt, v), travel: null })} />
               {plan?.pitchSeen != null && plan.pitchSeen !== s.pitch && <button className="btn sm" onClick={() => set({ pitch: plan.pitchSeen!, tilt: s.tilt === s.pitch ? Math.min(45, plan.pitchSeen!) : s.tilt, travel: null })}>{t('rrPitchSeen')} ≈ {plan.pitchSeen}°</button>}
             </>}
-          <Stepper label={t('rrTilt')} value={s.tilt} unit="°" step={s.pitch == null ? 5 : 1} min={0} max={45} onChange={(v) => set({ tilt: v, travel: null })} />
-          <div className="row">
+          <Stepper label={t('rrTilt')} value={Math.min(maxTilt, s.tilt)} unit="°" step={s.pitch == null ? 5 : 1} min={0} max={maxTilt} onChange={(v) => set({ tilt: v, travel: null })} />
+          {solar && <div className="kv"><span>Gimbal</span><b>{(-90 + Math.min(maxTilt, s.tilt)).toFixed(0)}°{s.pitch != null ? ` · ${t('soOff')} ${Math.abs(s.pitch - Math.min(maxTilt, s.tilt)).toFixed(0)}°` : ''}</b></div>}
+          {glare != null && glare < GLARE_DEG && <div className="banner">{t('soGlare').replace('{a}', glare.toFixed(0))}</div>}
+          {!solar && <><div className="row">
             <span className="muted grow">{t('rrTiles')}</span>
             <div className="seg small" role="group" aria-label={t('rrTiles')}>
               <button aria-pressed={s.tiles == null} onClick={() => set({ tiles: null })}>{t('rrOff')}</button>
@@ -355,6 +391,7 @@ export function RoofRouteTool() {
             </div>
           </div>}
           {s.manualYaw && !many && <div className="banner">{t('rrManualNote').replace('{s}', String(MANUAL_WAIT_S))}</div>}
+          </>}
           <Stepper label={t('rrTrim')} value={s.trim} unit="°" step={0.1} min={-MAX_TRIM} max={MAX_TRIM} digits={1} onChange={(v) => set({ trim: Math.round(v * 10) / 10 })} />
           <div className="row">
             <label className="btn sm grow"><ScanLine size={17} /> {t('rrMeasure')}
@@ -395,7 +432,7 @@ export function RoofRouteTool() {
             {many && <div className="t">{t('rrFace')} {active + 1}</div>}
             <div className="bigNum"><b className="spec">{plan.shots.length}</b><span>{t('rrShots')} · {plan.rows} × {plan.cols}{many ? '' : ` · ≈ ${mmss(route!.seconds)}`}</span></div>
             {!many && route!.parts.length > 1 && <div className="kv"><span>{t('rrFiles')}</span><b>{route!.parts.length} · {route!.partSeconds.map(mmss).join(' / ')}</b></div>}
-            <div className="kv"><span>{t('frameSize')}</span><b>{plan.frame[0].toFixed(1)} × {plan.frame[1].toFixed(1)} m · {plan.mmPerPx.toFixed(2)} mm/px</b></div>
+            <div className="kv"><span>{t('frameSize')}</span><b>{plan.frame[0].toFixed(1)} × {plan.frame[1].toFixed(1)} m · {solar ? `${(plan.mmPerPx / 10).toFixed(1)} cm/px` : `${plan.mmPerPx.toFixed(2)} mm/px`}</b></div>
             {plan.tiles && <div className="kv"><span>{t('rrCourses')}</span><b>{plan.tiles.whole}/{plan.tiles.courses} {plan.tiles.whole === plan.tiles.courses ? '✓' : ''} · {t('rrRowStep')} {Math.round(plan.tiles.step / s.tiles!.spacing)}</b></div>}
             <div className="kv"><span>{t('rrClearance')}</span><b>{plan.clearance.toFixed(1)} m</b></div>
             <div className="kv"><span>{t('rrHeight')}</span><b>{plan.height - plan.heightMin > 0.05 ? `${plan.heightMin.toFixed(1)}–` : ''}{plan.height.toFixed(1)} m · {t('rrTravel')} {route!.travel.toFixed(0)} m</b></div>

@@ -109,7 +109,7 @@ export function RoofPreview({ route, cam, s, photo, size, warns, busy, saved, er
             {plan.lockTurn != null && <div className="kv"><span>{t('rrLock')}</span><b>{plan.lockTurn >= 0 ? '+' : ''}{plan.lockTurn.toFixed(1)}°</b></div>}
             {route.manualYaw && <div className="banner">{t('rrManualNote').replace('{s}', String(MANUAL_WAIT_S))}</div>}
             {Math.abs(s.trim) >= 0.05 && <div className="kv"><span>{t('rrTrim')}</span><b>{s.trim > 0 ? '+' : ''}{s.trim.toFixed(1)}°</b></div>}
-            <div className="kv"><span>{t('rrAtPoint')}</span><b>{lens.focal35} mm ({(lens.focal35 / 24).toFixed(lens.focal35 % 24 ? 1 : 0)}x) · {HOVER_S} s · {plan.mmPerPx.toFixed(2)} mm/px</b></div>
+            <div className="kv"><span>{t('rrAtPoint')}</span><b>{lens.key === 'ir' ? `IR + 24 mm · ${HOVER_S} s · ${(plan.mmPerPx / 10).toFixed(1)} cm/px` : `${lens.focal35} mm (${(lens.focal35 / 24).toFixed(lens.focal35 % 24 ? 1 : 0)}x) · ${HOVER_S} s · ${plan.mmPerPx.toFixed(2)} mm/px`}</b></div>
             {warns.map(([w, key]) => <div key={w} className="banner">{t(key)}</div>)}
             <div className="banner">{t('rrUntested')}</div>
             <div className="muted">{t('rrSameSpot')}</div>

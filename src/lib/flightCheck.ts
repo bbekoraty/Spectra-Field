@@ -40,7 +40,8 @@ export function readRouteKmz(bytes: Uint8Array): ReadRoute {
   const x = strFromU8(way)
   const travel = num(x, 'takeOffSecurityHeight')
   const focal = num(x, 'focalLength')
-  const lens = LENSES.find((l) => l.focal35 === focal)
+  const ir = (str(x, 'payloadLensIndex') ?? '').includes('ir')
+  const lens = LENSES.find((l) => (ir ? l.key === 'ir' : !l.format && l.focal35 === focal))
   if (travel == null || !lens || num(x, 'droneEnumValue') !== 99) throw new Error('not-ours')
   const points: RoutePoint[] = []
   let manual = false

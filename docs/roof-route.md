@@ -185,3 +185,19 @@ of the wall (ground, cars). So the bottom is a height above take-off, not an aim
   points and the climbs between faces, with the first flight's names and heights.
 - Not known yet: whether Pilot 2 puts the file suffix in the photo names (position matching covers it either way),
   and how long decoding 100+ photos takes on the remote.
+
+## Solar thermal route and pitch measure (17 Dec 2026, not flight-tested)
+
+- Solar thermal route (`#/t/solar`): the roof route with the thermal lens (`LENSES` key `ir`: 640 × 512, 53 mm
+  equivalent, from DJI's specification, **not yet checked against a real M4T `_T` file**). Same overview photo, four
+  corners, faces, battery files and preview. Differences: every point keeps the thermal and the visible photo
+  (`imageFormat` / `payloadLensIndex` `visable,ir`, zoom action 24 mm); distance 5–30 m, blocked beyond 3 cm per
+  pixel (`IR_GSD_MAX_CM`, as SPECTRA's thermal-resolution check); pitch on by default (15°), gimbal square to the
+  modules but never above −70° (`IR_MAX_TILT` 20°: SPECTRA's module plan needs photos steeper than −70°); a warning
+  when the sun's mirror image in the modules is within 20° of the camera's line of sight at the time of planning.
+  Tile rows, heading lock and heading by hand are left out.
+- Measure a pitch (`#/t/slope`, and a button under the pitch in both route tools; `src/lib/solarRoute.ts`): two to
+  four photos aimed at the surface with the laser. Spot height = camera height + range × sin(gimbal pitch). Two spots:
+  the line between them, taken as straight up the slope; three or more: the plane through them. The ± shown assumes
+  5 cm on each spot's height. Checked with made-up files only; the range and gimbal values of real photos aimed at a
+  sloped surface have not been compared with a known pitch.

@@ -88,9 +88,26 @@ export function toPhoto(c: Camera, g: XY | XYZ): Px {
 }
 
 // ---- the plan -------------------------------------------------------------------------------------------------------
-export interface Lens { key: 'tele' | 'mid'; focal35: number; px: [number, number] }
-/** Matrice 4T: telephoto 168 mm (7× in Pilot 2, 8192 × 6144) and medium telephoto 70 mm (8064 × 6048), no digital zoom */
-export const LENSES: Lens[] = [{ key: 'tele', focal35: 168, px: [8192, 6144] }, { key: 'mid', focal35: 70, px: [8064, 6048] }]
+export interface Lens {
+  key: 'tele' | 'mid' | 'ir'; focal35: number; px: [number, number]
+  /** the focal length the zoom action sets on the visible camera, when it is not this lens's own */
+  zoom?: number
+  /** which photos are kept at each point (WPML imageFormat), when not the visible camera alone */
+  format?: string
+}
+/**
+ * Matrice 4T: telephoto 168 mm (7× in Pilot 2, 8192 × 6144) and medium telephoto 70 mm (8064 × 6048), no digital zoom.
+ * Thermal: 640 × 512 sensor, 53 mm equivalent, DFOV 45° (DJI's specification; not yet checked against a real file).
+ * A thermal route keeps the visible photo too, at 24 mm, as Pilot 2's own export names them: `visable,ir`.
+ */
+export const LENSES: Lens[] = [
+  { key: 'tele', focal35: 168, px: [8192, 6144] }, { key: 'mid', focal35: 70, px: [8064, 6048] },
+  { key: 'ir', focal35: 53, px: [640, 512], zoom: 24, format: 'visable,ir' },
+]
+/** thermal work (IEC TS 62446-3, as SPECTRA checks it): one pixel covers 3 cm of module at most */
+export const IR_GSD_MAX_CM = 3
+/** SPECTRA lays the module plan on photos looking down more steeply than −70°: a thermal route tilts the gimbal 20° at most */
+export const IR_MAX_TILT = 20
 
 export interface Settings {
   lens: Lens['key']
@@ -154,7 +171,7 @@ export interface Shot {
   /** metres up the slope from the eave, on the ground plan: of the target and of the camera */
   v: number; vAt: number
 }
-export type Block = 'no-laser' | 'no-rel-alt' | 'no-position' | 'no-camera' | 'corners' | 'order' | 'clearance' | 'travel' | 'empty' | 'tile-close'
+export type Block = 'gsd' | 'no-laser' | 'no-rel-alt' | 'no-position' | 'no-camera' | 'corners' | 'order' | 'clearance' | 'travel' | 'empty' | 'tile-close'
 export type Warn = 'no-rtk' | 'tilted' | 'other-day' | 'many' | 'not-wide' | 'pitch-doubt' | 'lock-far'
 export interface Plan {
   shots: Shot[]
@@ -294,7 +311,8 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
 
   const lens = LENSES.find((l) => l.key === s.lens)!
   const pitch = s.pitch == null ? 0 : Math.min(MAX_PITCH, Math.max(0, s.pitch))
-  const t = rad(s.tilt), th = rad(pitch)
+  const tilt = lens.key === 'ir' ? Math.min(IR_MAX_TILT, s.tilt) : s.tilt
+  const t = rad(tilt), th = rad(pitch)
   const aspect = lens.px[1] / lens.px[0], wEq = DIAG_35 / Math.hypot(1, aspect)
   // the frame on the roof's surface: along the eave, and up the slope (longer when the view is not square to the roof)
   const fw = (s.distance * wEq) / lens.focal35, fh = (s.distance * wEq * aspect) / lens.focal35 / Math.cos(th - t)
@@ -303,12 +321,13 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
   // nearest to the roof: square to the surface with a pitch; down to the highest point in a flat plan
   const clearance = s.pitch == null ? above - s.topAbove : s.distance * Math.cos(th - t)
   if (clearance < MIN_CLEARANCE - 1e-9) blocks.push('clearance')
+  if (lens.key === 'ir' && (fw / lens.px[0]) * 100 > IR_GSD_MAX_CM + 1e-9) blocks.push('gsd')
   const base = level?.level ?? 0
 
   const empty = (): Plan => {
     const height = base + above, travel = s.travel ?? Math.ceil(height + TRAVEL_DEFAULT)
     if (travel < height + MIN_TRAVEL_ABOVE - 1e-9 && !blocks.includes('travel')) blocks.push('travel')
-    return { shots: [], heading: 0, gimbalPitch: -90 + s.tilt, height, heightMin: height, roofLevel: base, clearance, travel, frame: [fw, fh], mmPerPx: (fw / lens.px[0]) * 1000,
+    return { shots: [], heading: 0, gimbalPitch: -90 + tilt, height, heightMin: height, roofLevel: base, clearance, travel, frame: [fw, fh], mmPerPx: (fw / lens.px[0]) * 1000,
       rows: 0, cols: 0, lengthM: 0, seconds: 0, face: [[0, 0, 0], [0, 0, 0], [0, 0, 0], [0, 0, 0]], eave: { v: 0, height: base }, ridge: { v: 0, height: base }, pitchSeen: null, courses: [], tiles: null, lockTurn: null, manualYaw: s.manualYaw, blocks, warns }
   }
   if (!cam || corners.length !== 4) { if (cam && corners.length !== 4) blocks.push('corners'); return empty() }
@@ -389,7 +408,7 @@ export function planRoof(m: PhotoMeta, corners: Px[], s: Settings, now: Date = n
   if (s.pitch != null && seen != null && Math.abs(seen - pitch) > PITCH_DOUBT) warns.push('pitch-doubt')
   const lengthM = shots.slice(1).reduce((sum, x, i) => sum + Math.hypot(x.at[0] - shots[i]!.at[0], x.at[1] - shots[i]!.at[1], x.height - shots[i]!.height), 0)
   return {
-    shots, heading: norm180(deg(Math.atan2(v[0], v[1]))), gimbalPitch: -90 + s.tilt, height, heightMin, roofLevel: base, clearance, travel,
+    shots, heading: norm180(deg(Math.atan2(v[0], v[1]))), gimbalPitch: -90 + tilt, height, heightMin, roofLevel: base, clearance, travel,
     frame: [fw, fh], mmPerPx: (fw / lens.px[0]) * 1000, rows: vs.length, cols: us.length,
     lengthM, seconds: Math.round(lengthM / SPEED + shots.length * (HOVER_S + 5) + (s.manualYaw ? MANUAL_WAIT_S : 0)), face: [xyz(el), xyz(er), xyz(rr), xyz(rl)],
     eave: { v: vMin, height: base + Math.min(z(el), z(er)) }, ridge: { v: vMax, height: base + Math.max(z(rr), z(rl)) + (s.pitch == null ? s.topAbove : 0) },
@@ -585,13 +604,13 @@ ${body.split('\n').map((l) => `              ${l}`).join('\n')}
 <wpml:isCalibrationFocus>0</wpml:isCalibrationFocus>`)
   const photo = (tag: string) => act('takePhoto', `<wpml:fileSuffix>${shot.tag ?? `R${String(shot.row + 1).padStart(2, '0')}P${String(i + 1).padStart(3, '0')}`}${tag}</wpml:fileSuffix>
 <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
-<wpml:useGlobalPayloadLensIndex>1</wpml:useGlobalPayloadLensIndex>${executed ? `\n<wpml:payloadLensIndex>${IMAGE_FORMAT}</wpml:payloadLensIndex>` : ''}`)
+<wpml:useGlobalPayloadLensIndex>1</wpml:useGlobalPayloadLensIndex>${executed ? `\n<wpml:payloadLensIndex>${lens.format ?? IMAGE_FORMAT}</wpml:payloadLensIndex>` : ''}`)
   const list = [
     // by hand: turn to the planned heading once, here; the pilot then turns it exactly during the wait
     ...(wait ? [act('rotateYaw', `<wpml:aircraftHeading>${n(shot.heading ?? p.heading, 1)}</wpml:aircraftHeading>
 <wpml:aircraftPathMode>${(shot.heading ?? p.heading) >= 0 ? 'clockwise' : 'counterClockwise'}</wpml:aircraftPathMode>`)] : []),
     gimbal(shot.pitch ?? p.gimbalPitch),
-    act('zoom', `<wpml:focalLength>${lens.focal35}</wpml:focalLength>
+    act('zoom', `<wpml:focalLength>${lens.zoom ?? lens.focal35}</wpml:focalLength>
 <wpml:isUseFocalFactor>0</wpml:isUseFocalFactor>
 <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>`),
     hover(wait ? MANUAL_WAIT_S : HOVER_S),
@@ -706,7 +725,7 @@ ${mission(p)}
 ${marks}
       <wpml:payloadParam>
         <wpml:payloadPositionIndex>0</wpml:payloadPositionIndex>
-        <wpml:imageFormat>${IMAGE_FORMAT}</wpml:imageFormat>
+        <wpml:imageFormat>${lens.format ?? IMAGE_FORMAT}</wpml:imageFormat>
       </wpml:payloadParam>
     </Folder>
   </Document>

@@ -151,6 +151,34 @@ const Batteries = () => <Art>
   </g>)}
   <text x={120} y={136} textAnchor="middle" {...label}>≤ 150 · 1 battery</text>
 </Art>
+/* ---- pitch, solar ---- */
+const SlopeAim = () => <Art>
+  <path d="M30 122L150 78" stroke={INK} strokeWidth={5} strokeLinecap="round" /><Ground y={134} />
+  <path d="M196 30L52 114M196 30L134 84" {...dash} stroke={ORANGE} />
+  <Spot x={52} y={114} n={1} /><Spot x={134} y={84} n={2} />
+  <Drone x={198} y={24} />
+</Art>
+const SlopeThree = () => <Art>
+  <path d="M40 118H170L200 52H70Z" fill={SOFT} stroke={INK} strokeWidth={2} strokeLinejoin="round" />
+  <Spot x={72} y={108} n={1} /><Spot x={102} y={62} n={2} /><Spot x={168} y={92} n={3} />
+  <Dim x0={72} y0={134} x1={168} y1={134} text="> 1 m" above={false} />
+</Art>
+const SolarSquare = () => <Art>
+  <path d="M30 124L170 86" stroke={INK} strokeWidth={5} strokeLinecap="round" /><Ground y={138} />
+  <path d="M100 105L118 39" stroke={ORANGE} strokeWidth={1.8} />
+  <path d="M90 100l5 1.5-1.5 5" fill="none" stroke={INK} strokeWidth={1.4} />
+  <Drone x={119} y={30} />
+  <text x={150} y={36} {...strong}>≥ −70°</text>
+  <text x={184} y={104} {...strong}>15°</text>
+</Art>
+const SolarGsd = () => <Art>
+  <rect x={40} y={96} width={160} height={34} fill={SOFT} stroke={INK} strokeWidth={2} />
+  {[72, 104, 136, 168].map((x) => <path key={x} d={`M${x} 96V130`} stroke={MUTE} strokeWidth={1.2} />)}
+  <path d="M120 34L70 96M120 34L170 96" {...dash} />
+  <Drone x={120} y={26} />
+  <Dim x0={22} y0={30} x1={22} y1={96} text="≤ 30 m" color={RED} />
+  <text x={168} y={52} {...strong}>T + V</text>
+</Art>
 /* ---- after the flight ---- */
 const CheckRoute = () => <Art>
   <path d="M70 22h70l30 30v76H70Z" fill={SOFT} stroke={INK} strokeWidth={2} strokeLinejoin="round" />
@@ -184,10 +212,15 @@ const Flow = () => <Art>
   <path d="M176 132h32" stroke={INK} strokeWidth={3} strokeLinecap="round" />
 </Art>
 
-export type Guide = 'wall' | 'roof' | 'check'
+export type Guide = 'wall' | 'roof' | 'check' | 'solar' | 'slope'
 function steps(which: Guide, t: (k: Key) => string): Array<{ art: ReactNode; text: Key }> {
   if (which === 'check') return [
     { art: <CheckRoute />, text: 'hc1' }, { art: <CheckPhotos />, text: 'hc2' }, { art: <CheckDots />, text: 'hc3' }, { art: <CheckRetake />, text: 'hc4' },
+  ]
+  if (which === 'slope') return [{ art: <SlopeAim />, text: 'hs1' }, { art: <SlopeThree />, text: 'hs2' }]
+  if (which === 'solar') return [
+    { art: <RoofPhoto />, text: 'hr1' }, { art: <RoofCorners eave={t('hEave')} ridge={t('hRidge')} />, text: 'hr2' }, { art: <SlopeAim />, text: 'ho3' },
+    { art: <SolarSquare />, text: 'ho1' }, { art: <SolarGsd />, text: 'ho2' }, { art: <RoofFaces />, text: 'hr8' }, { art: <Batteries />, text: 'hr9' }, { art: <Flow />, text: 'hr7' },
   ]
   return which === 'wall'
     ? [
@@ -226,7 +259,7 @@ export function GuideSheet({ which, onClose }: { which: Guide; onClose(): void }
       </header>
       <div className="guideBody">
         <GuideSteps which={which} />
-        {which === 'roof' && <ul className="guideNotes">{(['rrHelp6', 'rrHelp7'] as Key[]).map((k) => <li key={k}>{t(k)}</li>)}</ul>}
+        {(which === 'roof' || which === 'solar') && <ul className="guideNotes">{(['rrHelp6', 'rrHelp7'] as Key[]).map((k) => <li key={k}>{t(k)}</li>)}</ul>}
       </div>
     </div>
   )
