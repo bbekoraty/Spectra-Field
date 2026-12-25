@@ -135,6 +135,13 @@ describe('a gable: a third photo aimed at the apex', () => {
 describe('limits', () => {
   it('no route without an RTK fix or the laser', () => {
     expect(planFacade([TL, { ...TR, rtkFlag: 16 }], FACADE_DEFAULTS, DAY).blocks).toContain('no-rtk')
+    // allowed on purpose: a warning, and 8 m from the wall instead of 5
+    const free = planFacade([TL, { ...TR, rtkFlag: 16 }], { ...FACADE_DEFAULTS, noRtk: true }, DAY)
+    expect(free.blocks).toEqual([]); expect(free.warns).toContain('no-rtk'); expect(free.shots.length).toBeGreaterThan(0)
+    expect(planFacade([TL, { ...TR, rtkFlag: 16 }], { ...FACADE_DEFAULTS, noRtk: true, distance: 7 }, DAY).blocks).toContain('clearance')
+    expect(planFacade([TL, { ...TR, rtkFlag: 16 }], { ...FACADE_DEFAULTS, noRtk: true, distance: 9, proud: 1.5 }, DAY).blocks).toContain('clearance')
+    // with a fix the switch changes nothing
+    expect(planFacade([TL, TR], { ...FACADE_DEFAULTS, noRtk: true, distance: 5 }, DAY).blocks).toEqual([])
     expect(planFacade([{ ...TL, lrfOk: false }, TR], FACADE_DEFAULTS, DAY).blocks).toContain('no-laser')
     expect(() => facadeKmz(planFacade([TL, { ...TR, rtkFlag: 16 }], FACADE_DEFAULTS, DAY), FACADE_DEFAULTS)).toThrow()
   })

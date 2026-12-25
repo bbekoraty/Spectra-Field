@@ -35,6 +35,11 @@ export interface FacadeSettings {
   floor: number
   /** take-off security height; null = the highest point + TRAVEL_DEFAULT */
   travel: number | null
+  /**
+   * Fly without an RTK fix. Plain GNSS is metres out, both where the wall was measured and where the aircraft flies, so
+   * the camera then keeps NO_RTK_CLEARANCE from whatever sticks out most, instead of 5 m.
+   */
+  noRtk?: boolean
   /** minutes one battery may fly; the route is cut into files that each fit. Null = cut at 150 points only */
   battery: number | null
 }
@@ -47,7 +52,8 @@ const FLOOR_JOIN = 0.6
 const SAME_TAKEOFF = 0.5
 
 export type FBlock = 'no-laser' | 'no-rel-alt' | 'no-position' | 'no-rtk' | 'same-spot' | 'sides' | 'takeoff' | 'clearance' | 'travel' | 'empty'
-export type FWarn = 'other-day' | 'oblique' | 'uneven' | 'parts' | 'not-wide' | 'off-wall'
+export const NO_RTK_CLEARANCE = 8
+export type FWarn = 'no-rtk' | 'other-day' | 'oblique' | 'uneven' | 'parts' | 'not-wide' | 'off-wall'
 export const MAX_SPOTS = 5
 /** a spot between the two outermost ones this far in front of or behind their line is not on the same wall */
 const OFF_WALL = 0.5
@@ -113,8 +119,10 @@ export function planFacade(all: Array<PhotoMeta | null>, s: FacadeSettings, now 
   if (ms.some((m) => m.relAlt == null || m.absAlt == null)) blocks.push('no-rel-alt')
   if (ms.some((m) => m.lat == null || m.lon == null)) blocks.push('no-position')
   // near a wall the position is what keeps the aircraft off it: without a fix there is no route
-  if (ms.some((m) => m.rtkFlag !== 50)) blocks.push('no-rtk')
+  const fixed = ms.every((m) => m.rtkFlag === 50)
+  if (!fixed && !s.noRtk) blocks.push('no-rtk')
   if (blocks.length) return none()
+  if (!fixed) warns.push('no-rtk')
   if (ms.some((m) => m.takenAt && !sameDay(new Date(m.takenAt), now))) warns.push('other-day')
   if (ms.some((m) => m.imageSource && m.imageSource !== 'WideCamera')) warns.push('not-wide')
   const levels = ms.map((m) => m.absAlt! - m.relAlt!)
@@ -154,7 +162,7 @@ export function planFacade(all: Array<PhotoMeta | null>, s: FacadeSettings, now 
   const edgeOver = (u0: number, u1: number) => { const a = Math.max(left, u0), b = Math.min(right, u1); return a > b ? -Infinity : Math.max(edgeAt(a), edgeAt(b), ...edge.filter((p) => p.u > a && p.u < b).map((p) => p.z)) }
   const top = Math.max(...edge.map((p) => p.z))
   const clearance = s.distance - s.proud
-  if (clearance < MIN_CLEARANCE - 1e-9) blocks.push('clearance')
+  if (clearance < (fixed ? MIN_CLEARANCE : NO_RTK_CLEARANCE) - 1e-9) blocks.push('clearance')
   const floor = Math.max(MIN_FLOOR, s.floor)
   const stand = cams.map((c, i) => ({ ...rel(c), z: ms[i]!.relAlt! }))
   const base = { origin: { lat: lat0, lon: lon0 }, spots, edge, left, right, top, bottom, width: W, clearance, stand }

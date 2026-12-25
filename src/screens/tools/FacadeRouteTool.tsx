@@ -3,14 +3,14 @@ import { useEffect, useMemo, useState } from 'react'
 import { useLang, useT, type Key } from '../../lib/i18n'
 import { addRoute, fileName, saveToDevice } from '../../lib/library'
 import { readPhotoMeta, type PhotoMeta } from '../../lib/photoMeta'
-import { FACADE_DEFAULTS, MAX_MARGIN, MAX_SPOTS, MIN_FLOOR, facadeKmz, planFacade, type FBlock, type FWarn, type FacadePlan, type FacadeSettings } from '../../lib/facadeRoute'
+import { FACADE_DEFAULTS, NO_RTK_CLEARANCE, MAX_MARGIN, MAX_SPOTS, MIN_FLOOR, facadeKmz, planFacade, type FBlock, type FWarn, type FacadePlan, type FacadeSettings } from '../../lib/facadeRoute'
 import { BATTERY_ALLOW, BATTERY_DEFAULT, BATTERY_MAX, BATTERY_MIN, HOVER_S, LENSES, MIN_CLEARANCE, MIN_TRAVEL_ABOVE } from '../../lib/roofRoute'
 import { compass } from './SunTool'
 import { Stepper } from './RoofRouteTool'
 import { GuideSheet, GuideSteps } from './HelpGuide'
 
 const BLOCK: Record<FBlock, Key> = { 'no-laser': 'frNoLaser', 'no-rel-alt': 'frNoRelAlt', 'no-position': 'frNoPosition', 'no-rtk': 'frNoRtk', 'same-spot': 'frSameSpot', sides: 'frSides', takeoff: 'frTakeoff', clearance: 'frTooClose', travel: 'rrTravelLow', empty: 'frEmpty' }
-const WARN: Record<FWarn, Key> = { 'other-day': 'rrOtherDay', oblique: 'frOblique', uneven: 'frUneven', parts: 'frParts', 'not-wide': 'frNotWide', 'off-wall': 'frOffWall' }
+const WARN: Record<FWarn, Key> = { 'other-day': 'rrOtherDay', oblique: 'frOblique', uneven: 'frUneven', parts: 'frParts', 'not-wide': 'frNotWide', 'off-wall': 'frOffWall', 'no-rtk': 'frNoRtkWarn' }
 const mmss = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 type Aim = { url: string; name: string; meta: PhotoMeta }
 
@@ -153,6 +153,7 @@ export function FacadeRouteTool() {
   const set = (p: Partial<FacadeSettings>) => { setSaved(null); setS((x) => ({ ...x, ...p })) }
   const plan = useMemo(() => planFacade(aims.map((a) => a?.meta ?? null), s), [aims, s])
   const got = aims.filter(Boolean).length, both = got >= 2
+  const noFix = aims.some((a) => a && a.meta.rtkFlag !== 50)
   const ready = both && !plan.blocks.length && plan.shots.length > 0
   const warnText = plan.warns.map((w) => t(WARN[w]).replace('{n}', String(plan.parts.length)))
 
@@ -235,6 +236,13 @@ export function FacadeRouteTool() {
           <div className="kv"><span>{t('frWidth')}</span><b>{plan.width ? `${plan.width.toFixed(2)} m` : '—'}</b></div>
           <div className="kv"><span>{t('frTop')}</span><b>{plan.spots.length ? `${plan.spots.map((p) => p.z.toFixed(1)).join(' · ')} m` : '—'}</b></div>
           <div className="kv"><span>RTK fix</span><b>{aims.filter(Boolean).map((a) => (a!.meta.rtkFlag === 50 ? '✓' : '✗')).join(' ')}</b></div>
+          {noFix && <div className="row">
+            <span className="muted grow">{t('frNoRtkAllow')}</span>
+            <div className="seg small" role="group" aria-label={t('frNoRtkAllow')}>
+              <button aria-pressed={!s.noRtk} onClick={() => set({ noRtk: false })}>{t('rrOff')}</button>
+              <button aria-pressed={!!s.noRtk} onClick={() => set({ noRtk: true, distance: Math.max(s.distance, NO_RTK_CLEARANCE + s.proud) })}>{t('rrOn')}</button>
+            </div>
+          </div>}
         </section>
         {helpCard}
         <section className="card">
@@ -243,7 +251,7 @@ export function FacadeRouteTool() {
             <button aria-pressed={s.lens === 'mid'} onClick={() => set({ lens: 'mid' })}>70 mm · 2.9x</button>
           </div>
           <div className="row"><span className="muted grow">{t('frDistance')}</span><span className="pill mono">{s.distance.toFixed(1)} m</span></div>
-          <input className="range" type="range" min={MIN_CLEARANCE} max={40} step={0.5} value={s.distance} onChange={(e) => set({ distance: Number(e.target.value) })} aria-label={t('frDistance')} />
+          <input className="range" type="range" min={noFix && s.noRtk ? NO_RTK_CLEARANCE : MIN_CLEARANCE} max={40} step={0.5} value={s.distance} onChange={(e) => set({ distance: Number(e.target.value) })} aria-label={t('frDistance')} />
           <Stepper label={t('frProud')} value={s.proud} unit="m" step={0.1} min={0} max={5} digits={1} onChange={(v) => set({ proud: Math.round(v * 10) / 10 })} />
           <Stepper label={t('frMargin')} value={s.margin} unit="m" step={0.1} min={0} max={MAX_MARGIN} digits={1} onChange={(v) => set({ margin: Math.round(v * 10) / 10, travel: null })} />
           <Stepper label={t('frBottom')} value={s.bottom} unit="m" step={0.5} min={-5} max={Math.max(-5, Math.floor((plan.top - 0.5) * 2) / 2)} digits={1} onChange={(v) => set({ bottom: v })} />

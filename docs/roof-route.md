@@ -232,3 +232,10 @@ of the wall (ground, cars). So the bottom is a height above take-off, not an aim
   module"). No module layout is used. The planned frames take the photos' median laser range, because the route file
   does not hold the distance to the modules.
 - Not done: flying through with timed shots (hover-and-shoot stays), the site-conditions form.
+
+## Wall route without RTK (25 Dec 2026, not flight-tested)
+
+Photos without an RTK fix still stop the wall route, unless "Fly without RTK" is switched on (the switch shows only
+then). With it on: a standing warning, and the camera keeps 8 m (`NO_RTK_CLEARANCE`) from whatever sticks out most
+instead of 5 m. Reason: plain GNSS is metres out both where the wall was measured and where the aircraft flies; the
+two errors mostly cancel while the flight follows the photos at once, less so later.
