@@ -239,3 +239,10 @@ Photos without an RTK fix still stop the wall route, unless "Fly without RTK" is
 then). With it on: a standing warning, and the camera keeps 8 m (`NO_RTK_CLEARANCE`) from whatever sticks out most
 instead of 5 m. Reason: plain GNSS is metres out both where the wall was measured and where the aircraft flies; the
 two errors mostly cancel while the flight follows the photos at once, less so later.
+
+## One camera chooser (30 Dec 2026)
+
+The roof and the solar tool show the same chooser: Wide 1x (24 mm, 4032 × 3024, new) · 3x (the 70 mm lens; 70 / 24 =
+2.9, shown as Pilot 2 names it) · 7x · Thermal. Choosing Thermal in the roof tool switches to the solar settings
+(straight down, one heading, module overlap, 3 cm/px limit) and keeps the photo and the corners; choosing a visible
+lens in the solar tool switches back. Wide is not flight-tested as a route lens.

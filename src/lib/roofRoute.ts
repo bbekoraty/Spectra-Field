@@ -89,20 +89,21 @@ export function toPhoto(c: Camera, g: XY | XYZ): Px {
 
 // ---- the plan -------------------------------------------------------------------------------------------------------
 export interface Lens {
-  key: 'tele' | 'mid' | 'ir'; focal35: number; px: [number, number]
+  key: 'tele' | 'mid' | 'wide' | 'ir'; focal35: number; px: [number, number]
   /** the focal length the zoom action sets on the visible camera, when it is not this lens's own */
   zoom?: number
   /** which photos are kept at each point (WPML imageFormat), when not the visible camera alone */
   format?: string
 }
 /**
- * Matrice 4T: telephoto 168 mm (7× in Pilot 2, 8192 × 6144) and medium telephoto 70 mm (8064 × 6048), no digital zoom.
+ * Matrice 4T: telephoto 168 mm (7× in Pilot 2, 8192 × 6144), medium telephoto 70 mm (3× in Pilot 2: 70 / 24 = 2.9;
+ * 8064 × 6048) and the wide camera 24 mm (1×, 4032 × 3024, as its files are), no digital zoom.
  * Thermal: 640 × 512 sensor, 52 mm equivalent, as a real M4T `_T` file of 9 Dec 2026 gives it (12.0 mm lens, 12 µm
  * pixels; the file itself is 1280 × 1024, written at twice the sensor's size).
  * A thermal route keeps the visible photo too, at 24 mm, as Pilot 2's own export names them: `visable,ir`.
  */
 export const LENSES: Lens[] = [
-  { key: 'tele', focal35: 168, px: [8192, 6144] }, { key: 'mid', focal35: 70, px: [8064, 6048] },
+  { key: 'tele', focal35: 168, px: [8192, 6144] }, { key: 'mid', focal35: 70, px: [8064, 6048] }, { key: 'wide', focal35: 24, px: [4032, 3024] },
   { key: 'ir', focal35: 52, px: [640, 512], zoom: 24, format: 'visable,ir' },
 ]
 /** thermal work (IEC TS 62446-3, as SPECTRA checks it): one pixel covers 3 cm of module at most */

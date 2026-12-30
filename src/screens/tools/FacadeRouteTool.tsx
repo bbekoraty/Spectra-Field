@@ -115,7 +115,7 @@ function Preview({ plan, s, warns, busy, saved, error, onExport, onClose }: { pl
             <div className="kv"><span>{t('rrHeight')}</span><b>{here.height.toFixed(1)} m ({plan.heightMin.toFixed(1)}–{plan.height.toFixed(1)})</b></div>
             <div className="kv"><span>{t('frDistance')}</span><b>{s.distance.toFixed(1)} m · {t('frClearance')} {plan.clearance.toFixed(1)} m</b></div>
             <div className="kv"><span>{t('rrHeading')}</span><b>{plan.heading.toFixed(0)}° {compass(plan.heading, th)} · gimbal {Math.round(cur.pitch) || 0}°</b></div>
-            <div className="kv"><span>{t('rrAtPoint')}</span><b>{lens.focal35} mm ({(lens.focal35 / 24).toFixed(lens.focal35 % 24 ? 1 : 0)}x) · {HOVER_S} s · {plan.mmPerPx.toFixed(2)} mm/px</b></div>
+            <div className="kv"><span>{t('rrAtPoint')}</span><b>{lens.focal35} mm ({Math.round(lens.focal35 / 24)}x) · {HOVER_S} s · {plan.mmPerPx.toFixed(2)} mm/px</b></div>
             {warns.map((w) => <div key={w} className="banner">{w}</div>)}
             <div className="banner">{t('frUntested')}</div>
             <div className="muted">{t('frSameTakeoff')}</div>
@@ -248,7 +248,7 @@ export function FacadeRouteTool() {
         <section className="card">
           <div className="seg">
             <button aria-pressed={s.lens === 'tele'} onClick={() => set({ lens: 'tele' })}>168 mm · 7x</button>
-            <button aria-pressed={s.lens === 'mid'} onClick={() => set({ lens: 'mid' })}>70 mm · 2.9x</button>
+            <button aria-pressed={s.lens === 'mid'} onClick={() => set({ lens: 'mid' })}>70 mm · 3x</button>
           </div>
           <div className="row"><span className="muted grow">{t('frDistance')}</span><span className="pill mono">{s.distance.toFixed(1)} m</span></div>
           <input className="range" type="range" min={noFix && s.noRtk ? NO_RTK_CLEARANCE : MIN_CLEARANCE} max={40} step={0.5} value={s.distance} onChange={(e) => set({ distance: Number(e.target.value) })} aria-label={t('frDistance')} />

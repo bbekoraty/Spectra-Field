@@ -230,6 +230,7 @@ const T = {
   rcGap: ['ไม่มีภาพที่เห็นโมดูลเต็มแผ่น', 'No photo holds a whole module'],
   rcCover: ['พื้นที่ที่โมดูลอยู่เต็มในภาพ', 'Ground where a module is whole in a photo'],
   rcNoCover: ['ตรวจการครอบคลุมไม่ได้: ภาพความร้อนไม่มีทิศหรือค่าเลเซอร์', 'Coverage cannot be checked: the thermal photos have no heading or laser range'],
+  rrCamera: ['กล้อง', 'Camera'],
   toolFacade: ['เส้นทางถ่ายผนัง', 'Wall close-up route'],
   frUntested: ['ยังไม่ผ่านการทดสอบบินจริง — ลองกับผนังที่โล่งก่อน ห้ามใช้ครั้งแรกกับอาคารลูกค้า', 'Not flight-tested yet — try it on a wall in the open first, never first on a customer building'],
   frPick: ['เลือกภาพที่เล็งขอบบนของผนัง', 'Choose the photos aimed at the wall\'s top edge'],

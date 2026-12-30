@@ -469,3 +469,19 @@ describe('a battery per file', () => {
     expect(routeTime(shots).lengthM).toBeCloseTo(159.5, 6)
   })
 })
+
+describe('the wide camera', () => {
+  it('plans with the 24 mm frame and writes its zoom, read back as the wide lens', () => {
+    const m = meta({ gimbalRoll: 0, gimbalYaw: 0, flightYaw: 0 })
+    const cam = cameraOf(m)!
+    const face = ([[-6, -4], [6, -4], [6, 4], [-6, 4]] as [number, number][]).map((p) => toPhoto(cam, p)) as Px[]
+    const s = { ...DEFAULTS, lens: 'wide' as const, distance: 10 }
+    const w = planRoofs(m, [face], s, DAY), z = planRoofs(m, [face], { ...s, lens: 'tele' }, DAY)
+    expect(w.blocks).toEqual([])
+    expect(w.faces[0]!.frame[0]).toBeCloseTo(14.4, 1)        // a 4:3 frame with the 24 mm lens's diagonal, at 10 m
+    expect(w.photos).toBeLessThan(z.photos)
+    const kmz = roofRouteKmz(w, s, m)[0]!
+    expect(strFromU8(unzipSync(kmz)['wpmz/waylines.wpml']!)).toContain('<wpml:focalLength>24</wpml:focalLength>')
+    expect(readRouteKmz(kmz).lens.key).toBe('wide')
+  })
+})

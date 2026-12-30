@@ -58,7 +58,9 @@ export function SlopeButton({ onPitch }: { onPitch(pitch: number): void }) {
   </>
 }
 
-export function RoofRouteTool({ solar = false }: { solar?: boolean }) {
+export function RoofRouteTool({ solar: thermalFirst = false }: { solar?: boolean }) {
+  // the thermal camera can be chosen in either tool; the photo and the corners stay when it is
+  const [solar, setSolar] = useState(thermalFirst)
   const START: Settings = solar ? { ...DEFAULTS, ...SOLAR_DEFAULTS } : DEFAULTS
   const maxDistance = solar ? irMaxDistance(IR_GSD_MAX_CM) : 40
   const maxTilt = solar ? IR_MAX_TILT : 45
@@ -338,10 +340,14 @@ export function RoofRouteTool({ solar = false }: { solar?: boolean }) {
         </section>
         {helpCard}
         <section className="card">
-          {!solar && <div className="seg">
-            <button aria-pressed={s.lens === 'tele'} onClick={() => set({ lens: 'tele' })}>168 mm · 7x</button>
-            <button aria-pressed={s.lens === 'mid'} onClick={() => set({ lens: 'mid' })}>70 mm · 2.9x</button>
-          </div>}
+          <div className="seg four" role="group" aria-label={t('rrCamera')}>
+            {(['wide', 'mid', 'tele'] as const).map((k) => (
+              <button key={k} aria-pressed={!solar && s.lens === k} onClick={() => {
+                if (solar) { setSolar(false); set({ lens: k, fix: null, module: null, lines: 'eave', distance: Math.max(MIN_CLEARANCE, Math.min(40, s.distance)), travel: null }) } else set({ lens: k, travel: null })
+              }}>{k === 'wide' ? 'Wide 1x' : k === 'mid' ? '3x' : '7x'}</button>
+            ))}
+            <button aria-pressed={solar} onClick={() => { if (!solar) { setSolar(true); set({ ...SOLAR_DEFAULTS, pitch: s.pitch ?? SOLAR_DEFAULTS.pitch, tiles: null, lock: null, manualYaw: false, travel: null }) } }}>Thermal</button>
+          </div>
           <div className="row"><span className="muted grow">{t('rrDistance')}</span><span className="pill mono">{s.distance.toFixed(1)} m</span></div>
           <input className="range" type="range" min={MIN_CLEARANCE} max={maxDistance} step={0.5} value={s.distance} onChange={(e) => set({ distance: Number(e.target.value), travel: null })} aria-label={t('rrDistance')} />
           {solar && <Stepper label={t('soModule')} value={s.module ?? 2.3} unit="m" step={0.1} min={1} max={2.6} digits={1} onChange={(v) => set({ module: Math.round(v * 10) / 10 })} />}
